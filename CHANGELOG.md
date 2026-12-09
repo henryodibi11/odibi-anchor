@@ -2,7 +2,7 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## [0.4.21] - Unreleased
+## [0.4.21] - 2026-12-09
 
 ### Added
 
@@ -14,6 +14,15 @@ All notable changes to Odibi Anchor are documented here. This project follows [S
   context, and other work-item commands are unaffected. In a synthetic six-item,
   four-angle run over a 14-project home, the median response fell from 18,018 to 6,569
   characters.
+- `work_item review_batch` records up to 64 completed, subject-bound plan reviews in one
+  call (`write_version=2`). Each entry passes the same checks as `work_item review`, and
+  one stale, foreign, duplicate or malformed entry refuses the whole batch before any
+  write. Writes are per item, each bound to the bytes it validated; the batch is not a
+  multi-file transaction, so a concurrent change stops it at that item and the receipt
+  lists `recorded`, `already_recorded` or `not_written` for every entry. Retrying the same
+  batch never duplicates a saved review. In the same synthetic run, four batch calls (one
+  per angle) returned 67,976 characters in total, against 157,638 for 24 compact single
+  reviews.
 
 ## [0.4.20] - 2026-12-09
 

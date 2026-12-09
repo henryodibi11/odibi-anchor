@@ -524,7 +524,7 @@ def render_work_item_result(selector: str, result: dict[str, Any]) -> str:
     """Deferred, transport-neutral renderer for dict-first dispatchers."""
     if selector == "show":
         return f"**Implementation disposition:** {result['implementation_disposition']}\n\n" + result["content"]
-    if selector in {"check_plan", "review_subject"}:
+    if selector in {"check_plan", "review_subject", "review_batch"}:
         return "```json\n" + json.dumps(result, ensure_ascii=False, indent=2) + "\n```"
     if selector in {"", "list", "status"}:
         items = result.get("work_items", [])
@@ -653,6 +653,12 @@ def work_item_action(
             raise ValueError("request_plan_approval takes work_items=[...], not a work item ID")
         result = _request_plan_approval(artifact_root, changes, expected_sha256=expected_sha256,
                                         expected_revision=expected_revision, allow_destructive=allow_destructive)
+    elif command == "review_batch":
+        if item_id:
+            raise ValueError("review_batch takes reviews=[{work_item_id, ...}], not a work item ID")
+        if write_version != 2 or expected_sha256 is not None or expected_revision is not None:
+            raise ValueError("review_batch requires write_version=2 and binds each item through its expected_subject")
+        result = _review_batch(artifact_root, changes, allow_destructive=allow_destructive)
     elif command == "check_plan" and item_id is None:
         result = _check_plan(artifact_root, changes)
     elif command == "create":
@@ -821,7 +827,7 @@ def work_item_action(
             result = _context(candidate, path, closed=True, write_performed=True)
         else:
             raise ValueError(
-                "Unknown work_item sub-command. Valid: list, next, create, show, update, review, "
+                "Unknown work_item sub-command. Valid: list, next, create, show, update, review, review_batch, "
                 "request_plan_approval, preview, approve, record_publish, close, amend"
             )
     if output_format == "dict":
@@ -1034,6 +1040,17 @@ def _findings(value: Any) -> list[dict[str, str]]:
 
 
 def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expected_sha256: str) -> dict[str, Any]:
+    review = _validated_review(record, path, values, expected_sha256=expected_sha256)
+    candidate = deepcopy(record)
+    candidate["reviews"].append(review)
+    _revise(candidate, f"Review recorded: {review['angle']} {review['verdict']}")
+    _write(path, candidate, expected_sha256=expected_sha256)
+    return _context(candidate, path, review=review, review_id=review["review_id"], write_performed=True)
+
+
+def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any], *,
+                      expected_sha256: str) -> dict[str, Any]:
+    """Validate one plan review against the item's current subject and build its record."""
     _reject_unknown(values, {"angle", "verdict", "findings", "reviewer_ref", "expected_fingerprint",
                              "subject_type", "expected_subject"}, "review")
     if record["status"] in _CLOSED_STATUSES:
@@ -1056,7 +1073,7 @@ def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expec
     binding_keys = ("schema_version", "subject_type", "project_id", "artifact_id", "fingerprint", "depends_on", "spec", "binding_sha256")
     if bound is not None and (not isinstance(bound, dict) or any(bound.get(k) != subject[k] for k in binding_keys)):
         raise ValueError("stale or foreign review subject; read review_subject again")
-    review = {
+    return {
         "review_id": "WIR-" + uuid4().hex,
         "angle": angle,
         "verdict": verdict,
@@ -1068,11 +1085,135 @@ def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expec
         "reviewer_authentication": "none",
         "recorded_at": _now(),
     }
-    candidate = deepcopy(record)
-    candidate["reviews"].append(review)
-    _revise(candidate, f"Review recorded: {angle} {verdict}")
-    _write(path, candidate, expected_sha256=expected_sha256)
-    return _context(candidate, path, review=review, review_id=review["review_id"], write_performed=True)
+
+
+_MAX_BATCH_REVIEWS = 64
+_BATCH_ENTRY_FIELDS = frozenset({"work_item_id", "angle", "verdict", "findings", "reviewer_ref",
+                                 "expected_fingerprint", "subject_type", "expected_subject"})
+
+
+def _same_review(saved: dict[str, Any], review: dict[str, Any]) -> bool:
+    """The same reviewer's identical verdict on the same bound subject."""
+    return (saved.get("reviewer_ref") == review["reviewer_ref"] and saved.get("angle") == review["angle"]
+            and saved.get("verdict") == review["verdict"] and saved.get("findings") == review["findings"]
+            and saved.get("fingerprint") == review["fingerprint"] and saved.get("subject_type", "plan") == "plan"
+            and (saved.get("subject") or {}).get("binding_sha256") == review["subject"]["binding_sha256"])
+
+
+def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_destructive: bool) -> dict[str, Any]:
+    """Record several completed, subject-bound plan reviews in one call.
+
+    Every entry is validated against its item's current subject before any file is
+    written; one stale, foreign or malformed entry refuses the whole batch. Writes are
+    then per item, each atomic and bound to the bytes read during validation. This is
+    not a multi-file transaction: a concurrent change stops the batch at that item and
+    the result lists what was saved. Retrying the same batch never duplicates a saved
+    review; it reports ``already_recorded``.
+    """
+    from odibi_anchor._dispatcher._artifact_observation import observation
+
+    _reject_unknown(values, {"reviews"}, "review_batch")
+    entries = values.get("reviews")
+    if not isinstance(entries, list) or not entries or len(entries) > _MAX_BATCH_REVIEWS:
+        raise ValueError(f"review_batch requires reviews=[...] with 1 to {_MAX_BATCH_REVIEWS} entries")
+    directory = _directory(artifact_root)
+    plans: dict[str, dict[str, Any]] = {}
+    problems: list[str] = []
+    prepared: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for index, entry in enumerate(entries):
+        try:
+            if not isinstance(entry, dict):
+                raise ValueError("must be an object")
+            unknown = set(entry) - _BATCH_ENTRY_FIELDS
+            if unknown:
+                raise ValueError("unknown fields: " + ", ".join(sorted(unknown)))
+            item_id = _one_line(entry.get("work_item_id"), "work_item_id", required=True)
+            if not isinstance(entry.get("expected_subject"), dict):
+                raise ValueError("expected_subject from review_subject is required")
+            key = (item_id, str(entry.get("angle")), str(entry.get("reviewer_ref")))
+            if key in seen:
+                raise ValueError("duplicates another entry's item, angle and reviewer_ref")
+            seen.add(key)
+            if item_id not in plans:
+                path = _path(artifact_root, item_id)
+                if path.parent != directory or not path.is_file():
+                    raise ValueError(f"work item does not exist: {item_id}")
+                before = observation(Path(artifact_root), path)
+                record = _parse(path)
+                if observation(Path(artifact_root), path)["content_sha256"] != before["content_sha256"]:
+                    raise ValueError("artifact changed during read; show and reconcile before retry")
+                if not allow_destructive and path.read_text(encoding="utf-8").strip() != _render(record).strip():
+                    raise ValueError("saved content is not losslessly representable by the native writer")
+                plans[item_id] = {"path": path, "record": record, "sha256": before["content_sha256"], "new": []}
+            plan = plans[item_id]
+            fields = {k: v for k, v in entry.items() if k != "work_item_id"}
+            # The single-review validator, without its write: identical checks and record shape.
+            review = _validated_review(plan["record"], plan["path"], fields, expected_sha256=plan["sha256"])
+            prepared.append({"index": index, "work_item_id": item_id, "review": review})
+        except (ValueError, OSError) as exc:
+            problems.append(f"reviews[{index}]: {exc}")
+    if problems:
+        raise ValueError("review_batch refused; nothing was written. " + "; ".join(problems))
+    results: list[dict[str, Any]] = []
+    for row in prepared:
+        plan = plans[row["work_item_id"]]
+        existing = next((r for r in plan["record"]["reviews"] if _same_review(r, row["review"])), None)
+        if existing is not None:
+            results.append({"index": row["index"], "work_item_id": row["work_item_id"], "outcome": "already_recorded",
+                            "review_id": existing["review_id"], "review": deepcopy(existing)})
+        else:
+            plan["new"].append(row["review"])
+            results.append({"index": row["index"], "work_item_id": row["work_item_id"], "outcome": "pending",
+                            "review_id": row["review"]["review_id"], "review": row["review"]})
+    written: set[str] = set()
+    stopped: dict[str, str] = {}
+    for item_id, plan in plans.items():
+        if not plan["new"]:
+            continue
+        if stopped:
+            stopped[item_id] = "not attempted after an earlier item could not be written"
+            continue
+        candidate = deepcopy(plan["record"])
+        candidate["reviews"].extend(plan["new"])
+        _revise(candidate, "Reviews recorded: " + ", ".join(f"{r['angle']} {r['verdict']}" for r in plan["new"]))
+        try:
+            _write(plan["path"], candidate, expected_sha256=plan["sha256"])
+        except (ValueError, OSError) as exc:
+            stopped[item_id] = f"not written: {exc}"
+            continue
+        written.add(item_id)
+    for row in results:
+        if row["outcome"] == "pending":
+            if row["work_item_id"] in written:
+                row["outcome"] = "recorded"
+            else:
+                row["outcome"] = "not_written"
+                row["reason"] = stopped[row["work_item_id"]]
+                row.pop("review")
+                row.pop("review_id")
+    items = []
+    for item_id, plan in plans.items():
+        info = observation(plan["path"].parent.parent, plan["path"])  # the same identity as work_item show
+        record = _parse(plan["path"])
+        items.append({**info, "work_item_id": item_id, "artifact_path": str(plan["path"]),
+                      "fingerprint": _fingerprint(record), "revision": record["revision"],
+                      "written": item_id in written})
+    result: dict[str, Any] = {
+        "kind": "work_item_review_batch_receipt",
+        "receipt_schema": "anchor.work_item_review_batch_receipt/v1",
+        "status": "partial" if stopped else "recorded",
+        "results": results,
+        "items": items,
+        "managed_writes": [{"path": str(plans[item_id]["path"]), "kind": "work_item"} for item_id in written],
+        "write_performed": bool(written),
+        "atomicity": "per_item",
+        "retry": "Retrying the same batch is safe: saved reviews report already_recorded and are not duplicated. "
+                 "Read each item with work_item show before relying on its full context.",
+    }
+    if stopped:
+        result["warnings"] = [f"{item_id}: {reason}" for item_id, reason in stopped.items()]
+    return result
 
 
 def _amend_value(artifact_root: Path, key: str, value: Any) -> str:

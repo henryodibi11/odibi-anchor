@@ -47,7 +47,7 @@ _ACTION_SIGNATURES: dict[str, str] = {
     "checkpoint":   'anchor("checkpoint", label="feature_name", learning_captures=[...], learning_assessment={"outcome": "..."})',
     "spec":         'anchor("spec")  # list | show | check_plan | create | preview_update | update | status | persist | from_problem | review | execute | done',
     "problem":      'anchor("problem")  # list | create | show | check_readiness | update | resume | link_spec | close',
-    "work_item":    'anchor("work_item")  # list | next | create | show | check_plan | review_subject | update | review | request_plan_approval | preview | approve | record_publish | close | amend',
+    "work_item":    'anchor("work_item")  # list | next | create | show | check_plan | review_subject | update | review | review_batch | request_plan_approval | preview | approve | record_publish | close | amend',
     "incident_snapshot": 'anchor("incident_snapshot", collectors=[...], problem_id="PRB-...")',
     "environment_diff": 'anchor("environment_diff", left, right)',
     "spark_diagnose": 'anchor("spark_diagnose", plan_text, query_profile={...})',
@@ -545,6 +545,11 @@ _EXAMPLES: dict[str, str | list[str]] = {
         'Pass response_detail="compact" with output_format="dict" to receive a work_item_review_receipt: the exact saved review, '
         'artifact identity, envelope and warnings, without the unchanged review history, approval projection or snapshot manifest. '
         'The full record is saved either way; read omitted sections with work_item show, never by repeating the review.',
+        'anchor("work_item", "review_batch", reviews=[{"work_item_id": "WI-2026-0002", "angle": "adversarial", "verdict": "approve", '
+        '"findings": [], "reviewer_ref": "task-123", "expected_fingerprint": "sha256:...", "expected_subject": {...}}], write_version=2, output_format="dict")  '
+        '# records up to 64 completed, subject-bound reviews; one bad entry refuses the batch before any write; '
+        'writes are per item, not one transaction: results list recorded, already_recorded or not_written per entry, '
+        'and retrying the same batch never duplicates a saved review',
         'anchor("work_item", "next")  # open items whose dependencies are completed',
         'anchor("work_item", "request_plan_approval", work_items=["WI-2026-0001", "WI-2026-0002"], spec="FEATURE_NAME", rigor="compact")',
         'anchor("work_item", "preview", "WI-2026-0001", provider="asana", operations=["create_tasks"])',

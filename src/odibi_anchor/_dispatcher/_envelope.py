@@ -792,6 +792,26 @@ def compact_work_item_review(result: Mapping[str, Any]) -> dict[str, Any]:
             for review in reviews if not review.get("stale")
         ],
     }
+    _reduce_write_context(result, compact)
+    item = result.get("work_item_id")
+    compact["transport"] = {
+        "response_detail": "compact",
+        "omitted_sections": sorted(key for key in _REVIEW_RECEIPT_REPLACED
+                                   if key in result and key not in _REDUCED_SECTIONS),
+        "reduced_sections": sorted(key for key in _REDUCED_SECTIONS if key in result),
+        "full_context": f'anchor("work_item", "show", "{item}", output_format="dict")',
+        "durable_manifest": (result.get("durable_state") or {}).get("manifest_path")
+        if isinstance(result.get("durable_state"), Mapping) else None,
+        "retry": "The review is saved. Never repeat this write to recover omitted sections; read them back.",
+    }
+    return compact
+
+
+_REDUCED_SECTIONS = ("agent_context", "durable_state", "operating_protocol")
+
+
+def _reduce_write_context(result: Mapping[str, Any], compact: dict[str, Any]) -> None:
+    """Keep the decision fields of the snapshot, agent context and protocol attached to a write."""
     if "durable_state" in result:
         compact["durable_state"] = _compact_durable_state(result["durable_state"])
     context = result.get("agent_context")
@@ -810,16 +830,18 @@ def compact_work_item_review(result: Mapping[str, Any]) -> dict[str, Any]:
             compact["operating_protocol"]["task_closure"] = {
                 key: closure[key] for key in ("task_window_id", "state", "remaining", "resume_with") if key in closure
             }
-    item = result.get("work_item_id")
-    reduced = {"durable_state", "agent_context", "operating_protocol"}
+
+
+def compact_review_batch(result: Mapping[str, Any]) -> dict[str, Any]:
+    """A batch receipt is already per-entry and compact; reduce only its attached write context."""
+    compact = {key: value for key, value in result.items() if key not in _REDUCED_SECTIONS}
+    _reduce_write_context(result, compact)
     compact["transport"] = {
         "response_detail": "compact",
-        "omitted_sections": sorted(key for key in _REVIEW_RECEIPT_REPLACED if key in result and key not in reduced),
-        "reduced_sections": sorted(key for key in reduced if key in result),
-        "full_context": f'anchor("work_item", "show", "{item}", output_format="dict")',
+        "reduced_sections": sorted(key for key in _REDUCED_SECTIONS if key in result),
+        "full_context": 'anchor("work_item", "show", "<work_item_id>", output_format="dict") for each item',
         "durable_manifest": (result.get("durable_state") or {}).get("manifest_path")
         if isinstance(result.get("durable_state"), Mapping) else None,
-        "retry": "The review is saved. Never repeat this write to recover omitted sections; read them back.",
     }
     return compact
 
@@ -837,6 +859,9 @@ def compact_result(action: str, result: dict[str, Any]) -> dict[str, Any]:
             and result.get("kind") == "work_item_context" and result.get("write_performed") is True
             and isinstance(result.get("review"), Mapping)):
         return compact_work_item_review(result)
+    if (action == "work_item" and isinstance(envelope, Mapping) and envelope.get("selector") == "review_batch"
+            and result.get("kind") == "work_item_review_batch_receipt"):
+        return compact_review_batch(result)
     return result
 
 
