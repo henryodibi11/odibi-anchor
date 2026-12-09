@@ -872,11 +872,13 @@ def _open_tasks(database: Path, project_id: str | None, target: Path | None) -> 
                 ).fetchone()[0]
                 implication = "route is unresolved; open tasks cannot be attributed to this startup"
             else:
+                from odibi_anchor.codebase._task_authority import _canonical_path
+
                 count = connection.execute(
                     "SELECT count(*) FROM accepted_task_records r WHERE r.project_id IS ? "
                     "AND r.target_root=? AND NOT EXISTS (SELECT 1 FROM accepted_task_events e "
                     "WHERE e.task_window_id=r.task_window_id AND e.event_type='closed')",
-                    (project_id, str(target)),
+                    (project_id, _canonical_path(target)),
                 ).fetchone()[0]
                 implication = (
                     "task_rebind is available" if count == 1 else

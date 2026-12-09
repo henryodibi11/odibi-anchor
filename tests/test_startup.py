@@ -1126,6 +1126,31 @@ def test_doctor_is_read_only_secret_safe_and_truthful(tmp_path):
     assert (registered["status"], registered["routing"]["status"]) == ("ready", "exact")
 
 
+def test_doctor_counts_open_task_stored_under_the_authority_canonical_root(tmp_path, monkeypatch):
+    from odibi_anchor.codebase._task_authority import _canonical_path
+
+    monkeypatch.setattr(os.path, "normcase", str.lower)  # Windows folds case; POSIX does not
+    home = tmp_path / "home"
+    target = tmp_path / "MixedCaseProject"
+    target.mkdir()
+    project = home / "workspace" / "projects" / "alpha"
+    project.mkdir(parents=True)
+    (project / "PROJECT.md").write_text(f"---\ntarget_root: {target}\n---\n", encoding="utf-8")
+    with sqlite3.connect(home / ".agent_memory.db") as connection:
+        connection.execute(
+            "CREATE TABLE accepted_task_records (task_window_id TEXT PRIMARY KEY, project_id TEXT, target_root TEXT)"
+        )
+        connection.execute("CREATE TABLE accepted_task_events (task_window_id TEXT, event_type TEXT)")
+        connection.execute(
+            "INSERT INTO accepted_task_records VALUES ('ltw_open', 'alpha', ?)", (_canonical_path(target),)
+        )
+
+    result = doctor(environment={"ANCHOR_HOME": str(home), "ANCHOR_PROJECT_ID": "alpha",
+                                 "ANCHOR_PROJECT_ROOT": str(target)})
+
+    assert result["tasks"] == {"status": "observed", "count": 1, "implication": "task_rebind is available"}
+
+
 def test_doctor_directs_unconfigured_databricks_to_portfolio_prepare(monkeypatch):
     monkeypatch.setattr(
         "odibi_anchor.startup.importlib.metadata.version",
