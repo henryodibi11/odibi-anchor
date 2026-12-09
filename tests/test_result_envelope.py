@@ -422,3 +422,99 @@ def test_lost_compact_receipt_is_recovered_by_reading_back_not_by_replaying(plan
     with pytest.raises(ValueError, match=r"stale|changed"):
         anchor("work_item", "review", item_id, **{**values, "expected_sha256": values["expected_subject"]["content_sha256"]})
     assert len(anchor("work_item", "show", item_id, output_format="dict")["reviews"]) == 1
+
+
+def _batch_entry(anchor, item, angle, **extra):
+    values = _review_values(anchor, item, angle, **extra)
+    for key in ("write_version", "output_format"):
+        values.pop(key)
+    return {"work_item_id": item["work_item_id"], **values}
+
+
+def _saved_reviews(anchor, item):
+    return anchor("work_item", "show", item["work_item_id"], output_format="dict")["reviews"]
+
+
+ANGLES = ("workplan", "adversarial", "conventions", "problem")
+
+
+def test_review_batch_records_every_bound_review_once_and_retry_never_duplicates(planning):
+    anchor, items = planning.anchor, planning.items
+    entries = [_batch_entry(anchor, item, angle) for item in items for angle in ANGLES]
+    receipt = anchor("work_item", "review_batch", reviews=entries, write_version=2, output_format="dict",
+                     response_detail="compact")
+    assert receipt["kind"] == "work_item_review_batch_receipt" and receipt["status"] == "recorded"
+    assert receipt["atomicity"] == "per_item" and receipt["write_performed"] is True
+    assert [r["outcome"] for r in receipt["results"]] == ["recorded"] * 8
+    assert receipt["envelope"]["outcome"] == "succeeded"
+    for item in items:
+        saved = _saved_reviews(anchor, item)
+        assert [(r["angle"], r["reviewer_ref"], r["findings"]) for r in saved] == [
+            (e["angle"], e["reviewer_ref"], e["findings"]) for e in entries if e["work_item_id"] == item["work_item_id"]]
+        assert not any(r["stale"] for r in saved)
+        by_id = {r["review_id"]: r for r in saved}
+        for row in receipt["results"]:
+            if row["work_item_id"] == item["work_item_id"]:
+                assert row["review"]["subject"] == by_id[row["review_id"]]["subject"]
+    # One durable snapshot covers the batch; the compact receipt names it.
+    manifest = Path(receipt["transport"]["durable_manifest"])
+    assert json.loads(manifest.read_bytes())["manifest_sha256"] == receipt["durable_state"]["manifest"]["manifest_sha256"]
+    # A lost acknowledgement is safe to retry: nothing is written twice.
+    bytes_before = [Path(i["artifact_path"]).read_bytes() for i in receipt["items"]]
+    again = anchor("work_item", "review_batch", reviews=entries, write_version=2, output_format="dict")
+    assert [r["outcome"] for r in again["results"]] == ["already_recorded"] * 8
+    assert [r["review_id"] for r in again["results"]] == [r["review_id"] for r in receipt["results"]]
+    assert again["write_performed"] is False
+    assert [Path(i["artifact_path"]).read_bytes() for i in receipt["items"]] == bytes_before
+
+
+def test_review_batch_refuses_everything_for_one_stale_foreign_or_duplicate_entry(planning):
+    anchor, (item, other) = planning.anchor, planning.items
+    paths = [Path(anchor("work_item", "show", i["work_item_id"], output_format="dict")["artifact_path"])
+             for i in (item, other)]
+    good = [_batch_entry(anchor, item, "workplan"), _batch_entry(anchor, other, "workplan")]
+    foreign = {**_batch_entry(anchor, other, "adversarial"), "work_item_id": item["work_item_id"],
+               "expected_fingerprint": item["fingerprint"]}
+    stale = {**_batch_entry(anchor, other, "conventions"), "expected_fingerprint": "sha256:" + "0" * 64}
+    before = [p.read_bytes() for p in paths]
+    for bad, message in ((foreign, "stale or foreign"), (stale, "fingerprint"),
+                         (dict(good[0]), "duplicates"), ({**good[0], "angle": "problem", "extra": 1}, "unknown")):
+        with pytest.raises(ValueError, match="nothing was written") as raised:
+            anchor("work_item", "review_batch", reviews=[*good, bad], write_version=2, output_format="dict")
+        assert message in str(raised.value)
+        assert [p.read_bytes() for p in paths] == before
+    for bad_call in ({"write_version": 1}, {"write_version": 2, "expected_sha256": "x"}):
+        with pytest.raises(ValueError, match="write_version=2"):
+            anchor("work_item", "review_batch", reviews=good, output_format="dict", **bad_call)
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_review_batch_reports_per_item_outcomes_when_a_concurrent_change_stops_it(planning, monkeypatch):
+    import odibi_anchor._dispatcher._work_item as work_item
+
+    anchor, (item, other) = planning.anchor, planning.items
+    entries = [_batch_entry(anchor, i, angle) for i in (item, other) for angle in ("workplan", "problem")]
+    real_write = work_item._write
+    calls = []
+
+    def racing_write(path, candidate, *, expected_sha256):
+        calls.append(path)
+        if len(calls) == 2:  # another writer changes the second item between validation and write
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text + "\n", encoding="utf-8")
+        return real_write(path, candidate, expected_sha256=expected_sha256)
+
+    monkeypatch.setattr(work_item, "_write", racing_write)
+    receipt = anchor("work_item", "review_batch", reviews=entries, write_version=2, output_format="dict")
+    monkeypatch.setattr(work_item, "_write", real_write)
+    assert receipt["status"] == "partial" and receipt["warnings"]
+    outcomes = {(r["work_item_id"], r["outcome"]) for r in receipt["results"]}
+    assert outcomes == {(item["work_item_id"], "recorded"), (other["work_item_id"], "not_written")}
+    assert all("review_id" not in r for r in receipt["results"] if r["outcome"] == "not_written")
+    assert [r["angle"] for r in _saved_reviews(anchor, item)] == ["workplan", "problem"]
+    assert _saved_reviews(anchor, other) == []
+    assert [i["written"] for i in receipt["items"]] == [True, False]
+    shown = anchor("work_item", "show", item["work_item_id"], output_format="dict")
+    observed = receipt["items"][0]
+    assert {k: observed[k] for k in ("project_id", "artifact_id", "artifact_path", "content_sha256", "fingerprint")} == {
+        k: shown[k] for k in ("project_id", "artifact_id", "artifact_path", "content_sha256", "fingerprint")}
