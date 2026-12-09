@@ -2,7 +2,7 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## [0.4.21] - Unreleased
+## [0.4.21] - 2026-12-09
 
 ### Added
 
