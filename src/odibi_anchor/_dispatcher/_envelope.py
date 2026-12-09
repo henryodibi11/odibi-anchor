@@ -743,10 +743,100 @@ def compact_task_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return compact
 
 
+REVIEW_RECEIPT_SCHEMA = "anchor.work_item_review_receipt/v1"
+# Sections a review write repeats unchanged on every call. Each stays saved and is
+# re-read through the operations listed in ``transport``; every other key is kept.
+_REVIEW_RECEIPT_REPLACED = (
+    "reviews", "plan_approvals", "approval_projection", "reopening_triggers",
+    "durable_state", "agent_context", "operating_protocol",
+)
+
+
+def _compact_durable_state(state: Any) -> Any:
+    """Keep snapshot identity, paths and recovery; drop the repeated manifest bodies."""
+    if not isinstance(state, Mapping):
+        return state
+    compact = {key: value for key, value in state.items() if key not in {"manifest", "descriptor_integrity"}}
+    if isinstance(state.get("manifest"), Mapping):
+        compact["manifest"] = {
+            key: value for key, value in state["manifest"].items()
+            if isinstance(value, (str, int, float, bool)) or value is None
+        }
+    integrity = state.get("descriptor_integrity")
+    if isinstance(integrity, list):
+        compact["descriptor_integrity"] = {
+            "count": len(integrity),
+            "not_intact": [row for row in integrity if not isinstance(row, Mapping) or row.get("status") != "intact"],
+        }
+    return compact
+
+
+def compact_work_item_review(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Project a recorded plan review to its write receipt.
+
+    The saved work item, its full review history and the durable snapshot are
+    unchanged. The receipt keeps the exact saved review, artifact identity, envelope,
+    warnings and every key it does not explicitly replace.
+    """
+    compact = {key: value for key, value in result.items() if key not in _REVIEW_RECEIPT_REPLACED}
+    compact["kind"] = "work_item_review_receipt"
+    compact["receipt_schema"] = REVIEW_RECEIPT_SCHEMA
+    reviews = [review for review in result.get("reviews") or [] if isinstance(review, Mapping)]
+    compact["review_summary"] = {
+        "total": len(reviews),
+        "stale": sum(1 for review in reviews if review.get("stale")),
+        "current": [
+            {"review_id": review.get("review_id"), "angle": review.get("angle"), "verdict": review.get("verdict"),
+             "open_findings": sum(1 for f in review.get("findings") or []
+                                  if isinstance(f, Mapping) and f.get("status") == "open")}
+            for review in reviews if not review.get("stale")
+        ],
+    }
+    if "durable_state" in result:
+        compact["durable_state"] = _compact_durable_state(result["durable_state"])
+    context = result.get("agent_context")
+    if isinstance(context, Mapping):
+        compact["agent_context"] = {
+            key: context[key] for key in ("status", "current_state", "blocker", "next_operation") if key in context
+        }
+    protocol = result.get("operating_protocol")
+    if isinstance(protocol, Mapping):
+        compact["operating_protocol"] = {
+            key: protocol[key] for key in ("phase", "required_now", "rebootstrap_required", "terminal_return")
+            if key in protocol
+        }
+        closure = protocol.get("task_closure")
+        if isinstance(closure, Mapping):
+            compact["operating_protocol"]["task_closure"] = {
+                key: closure[key] for key in ("task_window_id", "state", "remaining", "resume_with") if key in closure
+            }
+    item = result.get("work_item_id")
+    reduced = {"durable_state", "agent_context", "operating_protocol"}
+    compact["transport"] = {
+        "response_detail": "compact",
+        "omitted_sections": sorted(key for key in _REVIEW_RECEIPT_REPLACED if key in result and key not in reduced),
+        "reduced_sections": sorted(key for key in reduced if key in result),
+        "full_context": f'anchor("work_item", "show", "{item}", output_format="dict")',
+        "durable_manifest": (result.get("durable_state") or {}).get("manifest_path")
+        if isinstance(result.get("durable_state"), Mapping) else None,
+        "retry": "The review is saved. Never repeat this write to recover omitted sections; read them back.",
+    }
+    return compact
+
+
 def compact_result(action: str, result: dict[str, Any]) -> dict[str, Any]:
-    """Apply the compact projection where one is defined; other actions are unchanged."""
+    """Apply the compact projection where one is defined; other actions are unchanged.
+
+    ``task`` keeps its budgeted decision fields. A successful ``work_item review`` write
+    becomes its receipt; every other work-item command is unchanged.
+    """
     if action == "task":
         return compact_task_result(result)
+    envelope = result.get(ENVELOPE_KEY)
+    if (action == "work_item" and isinstance(envelope, Mapping) and envelope.get("selector") == "review"
+            and result.get("kind") == "work_item_context" and result.get("write_performed") is True
+            and isinstance(result.get("review"), Mapping)):
+        return compact_work_item_review(result)
     return result
 
 

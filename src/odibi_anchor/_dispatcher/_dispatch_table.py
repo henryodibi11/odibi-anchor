@@ -542,6 +542,9 @@ _EXAMPLES: dict[str, str | list[str]] = {
         'Open minor findings are nonblocking only in approving reviews, and remain visible in show and plan approval. '
         'changes_requested and reject verdicts still block. '
         'Example finding: {"summary": "Add a follow-up example", "status": "open", "severity": "minor"}.',
+        'Pass response_detail="compact" with output_format="dict" to receive a work_item_review_receipt: the exact saved review, '
+        'artifact identity, envelope and warnings, without the unchanged review history, approval projection or snapshot manifest. '
+        'The full record is saved either way; read omitted sections with work_item show, never by repeating the review.',
         'anchor("work_item", "next")  # open items whose dependencies are completed',
         'anchor("work_item", "request_plan_approval", work_items=["WI-2026-0001", "WI-2026-0002"], spec="FEATURE_NAME", rigor="compact")',
         'anchor("work_item", "preview", "WI-2026-0001", provider="asana", operations=["create_tasks"])',

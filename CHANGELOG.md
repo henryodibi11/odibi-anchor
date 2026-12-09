@@ -2,6 +2,19 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.21] - Unreleased
+
+### Added
+
+- `work_item review` accepts `response_detail="compact"` with dict output and returns a
+  `work_item_review_receipt`: the exact saved review, artifact identity and hash, envelope,
+  warnings, obligations and snapshot identity, without the unchanged review history,
+  approval projection, repeated protocol context or snapshot manifest bodies. The saved
+  work item and durable snapshot are unchanged, the default response stays the complete
+  context, and other work-item commands are unaffected. In a synthetic six-item,
+  four-angle run over a 14-project home, the median response fell from 18,018 to 6,569
+  characters.
+
 ## [0.4.20] - 2026-12-09
 
 ### Fixed
