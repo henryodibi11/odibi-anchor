@@ -155,6 +155,30 @@ def test_successful_migration_can_roll_back_with_verified_backups(tmp_path):
     assert Path(result["backup_path"]).is_dir()
 
 
+@pytest.mark.parametrize("recorded", ["equivalent_spelling", "other_root"])
+def test_legacy_backup_receipt_root_matches_as_a_path(tmp_path, recorded):
+    root = tmp_path / "host"
+    root.mkdir()
+    (tmp_path / "other").mkdir()
+    _setup_legacy_host(root, adapter="amp")
+    (root / ".assistant/README.md").write_text("owner edit to back up")
+    repaired = _setup_legacy_host(root, adapter="amp", reconcile=True, dry_run=False, approve_replace_edited=True)
+    receipt_path = Path(repaired["backup"]["root"]) / "BACKUP.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    # Same path, different text, like the C:/x receipt Windows writes for C:\x.
+    receipt["target_root"] = (
+        root.as_posix() + "/" if recorded == "equivalent_spelling" else (tmp_path / "other").as_posix()
+    )
+    receipt_path.write_text(json.dumps(receipt))
+
+    if recorded == "equivalent_spelling":
+        setup_host(root, adapter="amp")
+        assert (root / "anchor/backups/legacy" / receipt_path.parent.name / "BACKUP.json").is_file()
+    else:
+        with pytest.raises(HostSetupError, match="legacy backup ownership mismatch"):
+            setup_host(root, adapter="amp")
+
+
 @pytest.mark.parametrize("change", ["content", "missing", "metadata_unavailable", "package"])
 def test_databricks_receipt_never_hides_guidance_change(tmp_path, monkeypatch, change):
     import odibi_anchor

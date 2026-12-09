@@ -2,6 +2,26 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.20] - 2026-12-09
+
+### Fixed
+
+- Windows host migration accepts legacy host-guidance backups that Anchor wrote with a
+  forward-slash `target_root`. The receipt root is compared as a path, as host bindings
+  already are; a receipt for a different root is still refused, and format and per-file
+  SHA-256 checks are unchanged (#93).
+- `anchor doctor` counts open tasks using the same canonical root the task authority
+  stores, so on Windows a mixed-case project root no longer reports zero rebindable tasks.
+  Doctor remains read-only (#92).
+- Terminal task records report the task branch HEAD instead of the target branch revision,
+  keeping the target/host fallback when no Git HEAD is observed (#96).
+- Task closure enforces pending memory dispositions and evidence-backed application
+  evaluations for read-only and pre-gate tasks; status labels source-revision fields as
+  Anchor runtime identity.
+- Canonical handoffs preserve the accepted mode, work type and execution mode instead of
+  upgrading every task to a source change; persisted handoff JSON uses LF on Windows so
+  its bytes match the declared SHA-256.
+
 ## [0.4.19] - 2026-11-12
 
 ### Fixed

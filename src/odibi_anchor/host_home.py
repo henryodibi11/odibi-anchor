@@ -254,7 +254,9 @@ def _legacy_backups(root: Path, *, remote: bool):
         if receipt_bytes is None:
             continue
         receipt = json.loads(receipt_bytes)
-        if receipt.get("format") != "odibi-anchor-host-guidance-backup-v1" or receipt.get("target_root") != str(root):
+        if receipt.get("format") != "odibi-anchor-host-guidance-backup-v1" or not _binding_root_matches(
+            receipt.get("target_root"), root
+        ):
             raise legacy.HostSetupError(f"legacy backup ownership mismatch: {directory}")
         claims = {entry["path"]: entry["actual_sha256"] for entry in receipt["files"]}
         if receipt.get("manifest_sha256") is not None:
