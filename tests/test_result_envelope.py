@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -311,3 +312,113 @@ def test_in_process_compact_task_is_budgeted(launched):
 
     with pytest.raises(ValueError, match="response_detail"):
         anchor("status", response_detail="verbose")
+
+
+@pytest.fixture
+def planning(launched, monkeypatch, tmp_path):
+    """A real planning task with a durable snapshot root and one linked plan item."""
+    import odibi_anchor._dispatcher._boot as boot
+
+    durable = tmp_path / "durable"
+    durable.mkdir()
+    for key, value in {"durable_root": str(durable), "authority_id": "review-receipts",
+                       "trust_domain": "work"}.items():
+        monkeypatch.setitem(boot._ENV, key, value)
+    anchor = launched.anchor
+    anchor("orient")
+    anchor("new_session", name="review_receipts")
+    anchor("task", "Plan two items.", goal="Record plan reviews.", mode="planning",
+           in_scope=["synthetic plan items"], acceptance_criteria=["Reviews are recorded."])
+    anchor("spec", "create", "DESIGN", content="# Design\n\n## Success Criteria\n- [ ] Exact reviews\n")
+    items = [anchor("work_item", "create", title=f"Item {n}", outcome="Exact receipts", specification="DESIGN",
+                    output_format="dict") for n in range(2)]
+    return SimpleNamespace(anchor=anchor, items=items, durable=durable)
+
+
+def _review_values(anchor, item, angle, **extra):
+    subject = anchor("work_item", "review_subject", item["work_item_id"], output_format="dict")["subject"]
+    return {"angle": angle, "verdict": "changes_requested", "reviewer_ref": f"ses_{angle}",
+            "findings": [{"summary": f"{angle} gap", "status": "open", "severity": "blocking"}],
+            "expected_fingerprint": item["fingerprint"], "subject_type": "plan", "expected_subject": subject,
+            "write_version": 2, "output_format": "dict", **extra}
+
+
+def test_compact_review_receipt_matches_the_saved_review_and_keeps_safety_fields(planning):
+    anchor, item = planning.anchor, planning.items[0]
+    item_id = item["work_item_id"]
+    full = anchor("work_item", "review", item_id, **_review_values(anchor, item, "workplan"))
+    receipt = anchor("work_item", "review", item_id,
+                     **_review_values(anchor, item, "adversarial", response_detail="compact"))
+    shown = anchor("work_item", "show", item_id, output_format="dict")
+
+    # The default stays the complete context; compact is opt-in.
+    assert full["kind"] == "work_item_context" and len(full["reviews"]) == 1 and "durable_state" in full
+    assert receipt["kind"] == "work_item_review_receipt"
+    assert receipt["receipt_schema"] == _envelope.REVIEW_RECEIPT_SCHEMA
+    # Every review stays saved; the receipt's review is exactly the saved one.
+    saved = {r["review_id"]: {k: v for k, v in r.items() if k not in {"stale", "binding_assurance"}}
+             for r in shown["reviews"]}
+    assert list(saved) == [full["review_id"], receipt["review_id"]]
+    assert receipt["review"] == saved[receipt["review_id"]]
+    assert receipt["review"]["findings"] == [{"summary": "adversarial gap", "status": "open", "severity": "blocking"}]
+    assert (receipt["work_item_id"], receipt["fingerprint"], receipt["artifact_path"]) == (
+        item_id, shown["fingerprint"], shown["artifact_path"])
+    assert receipt["content_sha256"] == shown["content_sha256"] and receipt["write_performed"] is True
+    assert receipt["review_summary"]["total"] == 2 and receipt["review_summary"]["stale"] == 0
+    # Envelope, obligations and recovery stay whole; bulky repeated sections are named.
+    assert receipt["envelope"]["outcome"] == "succeeded"
+    assert receipt["envelope"]["retry_safety"] == "not_idempotent"
+    assert "obligations" in receipt["envelope"]
+    assert {"reviews", "approval_projection", "plan_approvals"} <= set(receipt["transport"]["omitted_sections"])
+    assert item_id in receipt["transport"]["full_context"]
+    assert receipt["operating_protocol"]["task_closure"]["remaining"]
+    # The durable snapshot was written in full; the receipt names its exact manifest.
+    manifest = Path(receipt["transport"]["durable_manifest"])
+    assert manifest.is_file()
+    assert json.loads(manifest.read_bytes())["manifest_sha256"] == receipt["durable_state"]["manifest"]["manifest_sha256"]
+    assert receipt["durable_state"]["next_operation"]["operation"] == "restore_latest"
+    # Receipts do not repeat the growing review history.
+    later = anchor("work_item", "review", item_id,
+                   **_review_values(anchor, item, "conventions", response_detail="compact"))
+    assert len(json.dumps(later)) - len(json.dumps(receipt)) < 300
+    assert len(json.dumps(later)) < len(json.dumps(full))
+
+
+def test_compact_review_keeps_warnings_and_never_records_stale_or_foreign_subjects(planning):
+    anchor, item, other = planning.anchor, planning.items[0], planning.items[1]
+    item_id = item["work_item_id"]
+    legacy = anchor("work_item", "review", item_id,
+                    **{**_review_values(anchor, item, "workplan", response_detail="compact"), "write_version": 1})
+    assert legacy["kind"] == "work_item_review_receipt"
+    assert any("Legacy" in warning for warning in legacy["warnings"])
+    path = Path(legacy["artifact_path"])
+    before = path.read_bytes()
+    foreign = _review_values(anchor, other, "conventions", response_detail="compact")
+    with pytest.raises(ValueError, match="stale or foreign"):
+        anchor("work_item", "review", item_id, **{**foreign, "expected_fingerprint": item["fingerprint"]})
+    stale = _review_values(anchor, item, "conventions", response_detail="compact")
+    anchor("work_item", "update", item_id, scope="Changed scope", write_version=2,
+           expected_sha256=anchor("work_item", "show", item_id, output_format="dict")["content_sha256"])
+    with pytest.raises(ValueError, match="fingerprint"):
+        anchor("work_item", "review", item_id, **stale)
+    reviews = anchor("work_item", "show", item_id, output_format="dict")["reviews"]
+    assert [r["angle"] for r in reviews] == ["workplan"] and reviews[0]["stale"]
+    assert path.read_bytes() != before  # only the owner-visible update wrote
+    # Reads are not receipts: show keeps its complete context under compact detail.
+    shown = anchor("work_item", "show", item_id, output_format="dict", response_detail="compact")
+    assert shown["kind"] == "work_item_context" and shown["reviews"]
+
+
+def test_lost_compact_receipt_is_recovered_by_reading_back_not_by_replaying(planning):
+    anchor, item = planning.anchor, planning.items[0]
+    item_id = item["work_item_id"]
+    values = _review_values(anchor, item, "problem", response_detail="compact")
+    anchor("work_item", "review", item_id, **values)  # the acknowledgement is lost
+    shown = anchor("work_item", "show", item_id, output_format="dict")
+    recovered = [r for r in shown["reviews"] if r["reviewer_ref"] == values["reviewer_ref"]
+                 and r["subject"]["binding_sha256"] == values["expected_subject"]["binding_sha256"]]
+    assert len(recovered) == 1 and recovered[0]["findings"] == values["findings"] and not recovered[0]["stale"]
+    # Replaying with the original subject is refused because the saved bytes changed.
+    with pytest.raises(ValueError, match=r"stale|changed"):
+        anchor("work_item", "review", item_id, **{**values, "expected_sha256": values["expected_subject"]["content_sha256"]})
+    assert len(anchor("work_item", "show", item_id, output_format="dict")["reviews"]) == 1
