@@ -183,7 +183,14 @@ def request_owner_approval(
     """
     _validate(operation, prompt, provider, in_session_approval, wait_seconds, timeout_minutes)
     challenge_sha256, approval_response = challenge_for(subject, verb)
-    message = prompt.strip() + "\nReply exactly: " + approval_response
+    # The subject, not this text, is what the challenge binds, so a long prompt (for example
+    # many open minor findings) is shortened to fit the human-input message limit.
+    reply_line = "\nReply exactly: " + approval_response
+    text = prompt.strip()
+    if len(text) + len(reply_line) > human_input.MAX_MESSAGE_LENGTH:
+        marker = "\n[shortened; the approval subject holds the full detail]"
+        text = text[: human_input.MAX_MESSAGE_LENGTH - len(reply_line) - len(marker)].rstrip() + marker
+    message = text + reply_line
     base = {"approval_response": approval_response, "challenge_sha256": challenge_sha256}
 
     if provider is not None or in_session_approval is not None:

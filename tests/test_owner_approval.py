@@ -105,6 +105,21 @@ def test_chat_in_session_approval_is_exact_lower_assurance_and_single_use(slack)
     assert slack.delivered == []
 
 
+def test_long_prompt_is_shortened_so_approval_still_records(slack):
+    long_prompt = "Approve the plan.\n" + "\n".join(f"- finding {i}: " + "x" * 300 for i in range(12))
+    response = owner_approval.challenge_for(SUBJECT)[1]
+
+    approved = request(prompt=long_prompt, provider="chat_in_session", in_session_approval=response)
+    assert approved["status"] == "approved"
+
+    other = {**SUBJECT, "generation": 7}
+    assert request(subject=other, prompt=long_prompt)["status"] == "pending"
+    message = slack.delivered[-1].message
+    assert len(message) <= human_input.MAX_MESSAGE_LENGTH
+    assert message.startswith("Approve the plan.")
+    assert message.endswith("Reply exactly: " + owner_approval.challenge_for(other)[1])
+
+
 def test_slack_pending_is_idempotent_then_chat_supersedes_and_late_slack_reply_is_ignored(slack):
     response = owner_approval.challenge_for(SUBJECT)[1]
 

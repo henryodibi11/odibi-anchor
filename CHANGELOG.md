@@ -2,6 +2,15 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.22] - 2026-12-18
+
+### Fixed
+
+- Owner approval no longer fails with "message must not exceed 3000 characters" when the
+  prompt is long, for example a plan approval listing many open minor findings. The
+  message text is shortened to fit, always ending with the exact challenge line; the
+  challenge still binds the full canonical subject, so what is approved is unchanged.
+
 ## [0.4.21] - 2026-12-09
 
 ### Added
