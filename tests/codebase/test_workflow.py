@@ -455,6 +455,26 @@ def test_dependency_graph_width_is_bounded(family):
         family("too-wide", children)
 
 
+@pytest.mark.parametrize("contract,expected", [
+    (None, "unavailable"),
+    ({"requirements": [], "reason": ""}, "unavailable"),
+    ({"requirements": [{"id": "ticket", "method": "github_issue"}]}, "unavailable"),
+    ({"requirements": [{"id": "docs", "method": "qualification_criterion",
+                        "criterion_id": "missing"}]}, "unsatisfied"),
+])
+def test_legacy_delivery_readback_cannot_replace_reconciliation(run, contract, expected):
+    state = delivered(run)
+    payload = readback(state)
+    if contract is None:
+        del state["plan"]["reconciliation"]
+    else:
+        state["plan"]["reconciliation"] = contract
+    payload["reconciliation"] = workflow.reconciliation_evidence(state)
+    assert payload["reconciliation"]["status"] == expected
+    with pytest.raises(workflow.WorkflowError, match="reconciliation"):
+        workflow._apply(state, "verify_delivery", payload)
+
+
 @pytest.mark.parametrize("field", ["workflow_id", "plan_sha256", "candidate_sha256", "contract_sha256", "requirements"])
 def test_reconciliation_proof_cannot_be_reused_or_forged(run, field):
     state = delivered(run)

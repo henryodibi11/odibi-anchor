@@ -799,7 +799,7 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'Close the inquiry, then bind its `workflow_id` on a fresh producer task.',
         '`plan`: schema_version=1, goal, risk (low/medium/high), execution_mode. `create` and '
         '`replan` also require nonempty scope, explicit exclusions/constraints/risks/stop_conditions '
-        'arrays, unresolved_decisions=[], destination and criteria. Declare exact source_paths '
+        'arrays, unresolved_decisions=[], destination, criteria and reconciliation. Declare exact source_paths '
         'or artifact_paths for candidate collection. Optional required_children pin workflow_id '
         'and plan_sha256; required children must finish before parent qualification. '
         '`check_plan` (read-only, plan only, stores nothing) returns {ready, problems} with every '

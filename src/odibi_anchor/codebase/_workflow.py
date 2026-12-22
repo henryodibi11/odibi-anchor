@@ -170,6 +170,34 @@ def _is_text(value: Any) -> bool:
     return True
 
 
+def _reconciliation_problems(plan: dict[str, Any]) -> list[str]:
+    contract = plan.get("reconciliation")
+    if not isinstance(contract, dict) or not isinstance(contract.get("requirements"), list):
+        return ["plan.reconciliation.requirements must be an array of qualification_criterion "
+                "or producer_learning obligations; for no obligations provide [] and a nonempty reason"]
+    if not contract["requirements"] and not _is_text(contract.get("reason")):
+        return ["plan.reconciliation.reason must explain why requirements is empty"]
+    criteria = [c.get("id") for c in plan.get("criteria", []) if isinstance(c, dict)]
+    problems = []
+    seen = set()
+    for index, item in enumerate(contract["requirements"]):
+        path = f"plan.reconciliation.requirements[{index}]"
+        if not isinstance(item, dict):
+            problems.append(f"{path} must be an object")
+            continue
+        if not _is_text(item.get("id")) or item["id"] in seen:
+            problems.append(f"{path}.id must be unique nonempty text")
+        else:
+            seen.add(item["id"])
+        if item.get("method") == "qualification_criterion":
+            if set(item) != {"id", "method", "criterion_id"} or item.get("criterion_id") not in criteria:
+                problems.append(f"{path} requires exactly id, method and an existing criterion_id")
+        elif item.get("method") != "producer_learning" or set(item) != {"id", "method"}:
+            problems.append(f"{path} must use producer_learning (id, method) or "
+                            "qualification_criterion (id, method, criterion_id)")
+    return problems
+
+
 def acceptance_problems(plan: dict[str, Any],
                         destination_keys: Mapping[str, set[str]] | None = None,
                         criterion_problems: CriterionProblems | None = None) -> list[str]:
@@ -218,6 +246,7 @@ def acceptance_problems(plan: dict[str, Any],
             problems.append("criterion IDs must be unique")
         if criterion_problems is not None:
             problems.extend(criterion_problems(plan))
+    problems.extend(_reconciliation_problems(plan))
     return problems
 
 

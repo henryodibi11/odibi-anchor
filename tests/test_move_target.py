@@ -22,6 +22,7 @@ HOST = "local"
 # create_workflow refuses a plan that is not ready for acceptance.
 READY_PLAN = {"scope": ["fixture"], "exclusions": [], "constraints": [], "risks": [], "stop_conditions": [],
               "unresolved_decisions": [], "destination": {"kind": "managed_artifacts"},
+              "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
               "criteria": [{"id": "AC1", "expected": "fixture holds", "method": "pytest"}]}
 
 

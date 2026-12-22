@@ -40,6 +40,7 @@ def source_workflow_kwargs(paths, *, risk="low"):
         "risk": risk, "execution_mode": "source_change", "scope": list(paths),
         "source_paths": list(paths), "exclusions": [], "constraints": [], "risks": [],
         "stop_conditions": [], "unresolved_decisions": [],
+        "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
         "criteria": [{"id": "regression", "expected": "Source regression contract holds", "method": "pytest",
                       "test_targets": ["tests/"]}],
         "destination": {"kind": "github_ref", "repository": "fixture/never-published", "ref": "refs/heads/main"},

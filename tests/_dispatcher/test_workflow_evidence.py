@@ -36,6 +36,7 @@ def work(tmp_path, request):
             "artifact_paths": ["notebooks/result.md"],
             "exclusions": [], "constraints": [], "risks": [], "stop_conditions": [],
             "unresolved_decisions": [], "destination": {"kind": "git", "ref": "main"},
+            "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "constant", "expected": "VALUE is 2", "method": "pytest",
                           "test_targets": ["tests/test_constant.py"]}]}
     db = tmp_path / "authority.db"

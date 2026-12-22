@@ -94,6 +94,7 @@ def _plan(mode="source_change", criteria=(), **extra):
     plan = {"schema_version": 1, "goal": "Document the rollout", "risk": "low", "execution_mode": mode,
             "scope": ["docs"], "exclusions": [], "constraints": [], "risks": [], "stop_conditions": [],
             "unresolved_decisions": [], "destination": {"kind": "managed_artifacts"},
+            "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": list(criteria), **extra}
     if mode == "source_change":
         plan["source_paths"] = ["docs/guide.md"]

@@ -32,6 +32,7 @@ def runtime(tmp_path):
             "source_paths": ["src/parser.py"],
             "exclusions": ["storage"], "constraints": [], "risks": [],
             "stop_conditions": ["changed data semantics"], "unresolved_decisions": [],
+            "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "duplicates", "expected": "Repeated keys fail", "method": "pytest"}],
             "destination": {"kind": "git", "ref": "main"}}
     db = tmp_path / "workflow.db"
