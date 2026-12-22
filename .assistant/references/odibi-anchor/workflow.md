@@ -1172,8 +1172,10 @@ not the current actionable backlog. Do not rebind just to obtain counts. Matchin
 current route and verified relocation evidence; a historical home path alone does not exclude
 a restored task. No task closure or ownership rewrite is needed to correct this label.
 
-Destination byte readback and reconciliation are separate proofs. A plan must
-declare `reconciliation={"requirements": [...]}` before verified completion.
+Destination byte readback and reconciliation are separate proofs. Declare
+`reconciliation={"requirements": [...]}` before creating or replanning a workflow.
+`check_plan` checks the obligation shapes and criterion IDs. Only delivery
+verification checks that the retained evidence satisfies those obligations.
 Supported obligations are `{"id": "docs", "method": "qualification_criterion",
 "criterion_id": "docs-check"}` (the exact retained, satisfied criterion for the
 same candidate) and `{"id": "learning", "method": "producer_learning"}` (the

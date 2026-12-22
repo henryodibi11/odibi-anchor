@@ -2,6 +2,16 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.23] - 2026-12-22
+
+### Fixed
+
+- Workflow plans now fail `check_plan`, creation, replanning and acceptance if their
+  reconciliation contract is missing, malformed or refers to an unknown criterion.
+  Declare the evidence required for delivery, or explain why no obligations apply.
+  Historical deliveries keep their original plans and evidence. Matching destination
+  bytes alone still cannot close a workflow with a missing contract.
+
 ## [0.4.22] - 2026-12-18
 
 ### Fixed

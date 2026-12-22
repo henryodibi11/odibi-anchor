@@ -46,15 +46,15 @@ def runtime(tmp_path, monkeypatch, request):
             "criteria": [{"id": "report", "expected": "Report contract holds", "method": "pytest",
                           "test_targets": ["test_report.py"]}]}
     parameter = getattr(request, "param", None)
-    if parameter in ("artifact", "preexisting_artifact") or isinstance(parameter, dict):
+    if parameter in ("artifact", "preexisting_artifact", "reconciled"):
         plan["criteria"] = [{"id": "report", "expected": "Exact Result: 5 line",
                              "method": "artifact_sha256", "expected_sha256": {
                                  "notebooks/report.md": hashlib.sha256(b"Result: 5\n").hexdigest()}}]
-    if isinstance(parameter, dict):
-        if parameter["reconciliation"] is None:
-            del plan["reconciliation"]
-        else:
-            plan["reconciliation"] = parameter["reconciliation"]
+    if parameter == "reconciled":
+        plan["reconciliation"] = {"requirements": [
+            {"id": "docs", "method": "qualification_criterion", "criterion_id": "report"},
+            {"id": "learning", "method": "producer_learning"},
+        ]}
     if parameter in ("preexisting", "preexisting_artifact"):
         report.parent.mkdir(exist_ok=True)
         report.write_bytes(b"Original report\n")
@@ -1448,29 +1448,38 @@ def test_unchanged_preexisting_artifact_has_explicit_admission_baseline(runtime)
     assert baseline["files"]["notebooks/report.md"]["sha256"] == hashlib.sha256(b"Original report\n").hexdigest()
 
 
-@pytest.mark.parametrize("runtime,expected", [
-    ({"reconciliation": None}, "unavailable"),
-    ({"reconciliation": {"requirements": [], "reason": ""}}, "unavailable"),
-    ({"reconciliation": {"requirements": [{"id": "ticket", "method": "github_issue"}]}}, "unavailable"),
-    ({"reconciliation": {"requirements": [{"id": "docs", "method": "qualification_criterion",
-                                          "criterion_id": "missing"}]}}, "unsatisfied"),
-    ({"reconciliation": {"requirements": [{"id": "docs", "method": "qualification_criterion",
-                                          "criterion_id": "report"},
-                                         {"id": "learning", "method": "producer_learning"}]}}, "satisfied"),
-], indirect=["runtime"])
-def test_destination_bytes_do_not_pay_unrelated_reconciliation(approved_runtime, expected):
+def test_reconciliation_is_checked_before_storing_a_plan(runtime):
+    anchor, _, _, draft = runtime
+    learning = {"id": "learn", "method": "producer_learning"}
+    for index, contract in enumerate([
+        None, {}, {"requirements": [], "reason": " "}, {"requirements": [None]},
+        {"requirements": [learning, learning]}, {"requirements": [{**learning, "id": ""}]},
+        {"requirements": [{**learning, "criterion_id": "report"}]},
+        {"requirements": [{"id": "ticket", "method": "github_issue"}]},
+        {"requirements": [{"id": "docs", "method": "qualification_criterion", "criterion_id": "missing"}]},
+    ]):
+        plan = draft["plan"].copy()
+        if contract is None:
+            del plan["reconciliation"]
+        else:
+            plan["reconciliation"] = contract
+        check = anchor("workflow", "check_plan", plan=plan, output_format="dict")
+        assert not check["ready"] and "reconciliation" in check["problems"][0]
+        with pytest.raises(ValueError, match="reconciliation"):
+            anchor("workflow", "create", plan=plan, request_id=f"invalid-{index}", output_format="dict")
+        with pytest.raises(ValueError, match="reconciliation"):
+            advance(anchor, "replan", plan=plan, reason="Check contract")
+    assert anchor("workflow", "status", output_format="dict")["state"] == draft
+
+
+@pytest.mark.parametrize("runtime", ["reconciled"], indirect=True)
+def test_delivery_reconciles_criterion_and_learning(approved_runtime):
     anchor, _, _, _ = approved_runtime
-    if expected != "satisfied":
-        with pytest.raises(RuntimeError, match="reconciliation"):
-            advance(anchor, "verify_delivery")
-        state = anchor("workflow", output_format="dict")["state"]
-        assert state["progress"] == "delivered" and state["completed"] is False
-        proof = state["delivery"]["reconciliation"]
-    else:
-        state = advance(anchor, "verify_delivery")
-        assert state["progress"] == "delivery_verified" and state["completed"] is True
-        proof = state["verification"]["reconciliation"]
-    assert proof["status"] == expected
+    state = advance(anchor, "verify_delivery")
+    assert state["progress"] == "delivery_verified" and state["completed"] is True
+    proof = state["verification"]["reconciliation"]
+    assert proof["status"] == "satisfied"
+    assert len(proof["requirements"]) == 2
     assert proof["plan_sha256"] == state["plan_sha256"]
     assert proof["candidate_sha256"] == state["qualification"]["candidate_sha256"]
 
