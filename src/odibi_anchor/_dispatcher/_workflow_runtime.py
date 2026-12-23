@@ -269,12 +269,15 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                     candidate = collect_candidate(path, session_state=session_state, workflow_id=workflow_id,
                                                   recapture=recapture)
                     payload = {"candidate": candidate}
+                    if assignment:
+                        payload["producer_principal"] = assignment.principal
                 elif command == "review":
                     operation = "record_review"
                     payload = collect_review(path, session_state=session_state, workflow_id=workflow_id, findings=findings)
                     if not assignment or assignment.role != "reviewer":
                         raise WorkflowError("role_required", "a host-assigned reviewer is required")
                     if (payload["kind"] != "independent" or not payload["distinct_session"]
+                            or assignment.principal in state.get("producer_principals", ())
                             or assignment.principal == state["admission"].get("producer_principal")):
                         raise WorkflowError("review_required", "use a separate read-only reviewer for this candidate")
                     payload.update(reviewer_authentication="host_assignment", reviewer_principal=assignment.principal,

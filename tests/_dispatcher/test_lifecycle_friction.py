@@ -449,6 +449,8 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     anchor = lifecycle.anchor
     state = _implemented(lifecycle)
     window = state["candidate"]["producer"]
+    lifecycle.host.issue(role="coordinator", principal="replacement-agent")
+    advance(anchor, "implemented")
 
     def resume():
         client = lifecycle.restart()
@@ -479,6 +481,9 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     anchor("orient")
     _review_candidate(anchor, workflow_id)
     host.issue(role="reviewer", principal="producer-agent")
+    with pytest.raises(RuntimeError, match="separate read-only reviewer"):
+        advance(anchor, "review", findings=[])
+    host.issue(role="reviewer", principal="replacement-agent")
     with pytest.raises(RuntimeError, match="separate read-only reviewer"):
         advance(anchor, "review", findings=[])
     host.issue(role="reviewer", principal="review-agent")

@@ -398,6 +398,10 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
         candidate = _object(payload.get("candidate"), "candidate")
         for key in ("kind", "identity", "producer"):
             _text(candidate.get(key), f"candidate.{key}")
+        # A replacement candidate can retain work from every earlier producer.
+        if "producer_principal" in payload:
+            principal = _text(payload["producer_principal"], "producer_principal")
+            result["producer_principals"] = sorted({*state.get("producer_principals", ()), principal})
         if state["candidate"] is not None:
             # The event chain keeps every prior byte; this names what a new candidate invalidated.
             result.setdefault("superseded_candidates", []).append({
