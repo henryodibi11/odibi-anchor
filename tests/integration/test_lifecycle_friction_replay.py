@@ -46,6 +46,9 @@ def _git(target: Path, *args: str) -> str:
 
 def _advance(anchor, command, **kwargs):
     current = anchor("workflow", output_format="dict")["state"]
+    if "findings" in kwargs:
+        from tests._dispatcher.reviewer import record_for
+        kwargs["review"] = record_for(current, kwargs.pop("findings"))
     return anchor("workflow", command, expected_generation=current["generation"],
                   request_id=f"{command}:{current['generation']}", output_format="dict", **kwargs)["state"]
 
@@ -148,7 +151,7 @@ def test_high_risk_candidate_with_more_than_fifteen_planned_files_reaches_qualif
     anchor("skill_loaded", "code-comprehension", output_format="dict")
     host.issue(role="reviewer", principal="replay-reviewer")
     reviewed = _advance(anchor, "review", findings=[{"summary": "All planned modules changed", "status": "resolved"}])
-    assert reviewed["review_result"]["separate_read_only_accepted_task"] is True
+    assert reviewed["review_result"]["method"] == "separate_session_enforced"
     qualified = _advance(anchor, "qualify")
     assert qualified["progress"] == "qualified" and qualified["completed"] is False
     assert sorted(qualified["candidate"]["snapshot"]["changed_paths"]) == sorted(PLANNED)

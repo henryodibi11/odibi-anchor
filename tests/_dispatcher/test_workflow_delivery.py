@@ -82,8 +82,8 @@ def test_prepare_is_not_authority_and_exposes_exact_review_limit(delivery):
     assert subject["candidate_sha256"] == delivery.w.digest(delivery.workflow["candidate"])
     assert subject["qualification_sha256"] == delivery.w.digest(delivery.workflow["qualification"])
     assert subject["destination"] == {"kind": "managed_artifacts"}
-    assert subject["review_assurance"] == "separate_read_only_accepted_task"
-    assert subject["reviewer_authentication"] == "host_assignment"
+    assert subject["review_method"] == "separate_session_enforced"
+    assert subject["review_minimum"] == "separate_session_enforced"
     with pytest.raises(delivery.d.WorkflowError, match="retained approval"):
         delivery.d.observe_destination(delivery.db, **delivery.args)
 
@@ -369,6 +369,29 @@ def test_local_git_ref_reads_the_target_repository_ref(delivery, monkeypatch, tm
     else:
         observed = delivery.d.observe_destination(delivery.db, **delivery.args)
         assert observed["observed"] == {"ref": "refs/heads/main", "sha": head}
+
+
+@pytest.mark.parametrize("kind", ["local_git_ref", "github_ref"])
+def test_only_a_local_ref_is_read_back_from_qualified_work_without_approval(delivery, monkeypatch, kind):
+    destination = ({"kind": "local_git_ref", "ref": "refs/heads/main"} if kind == "local_git_ref"
+                   else {"kind": "github_ref", "repository": "acme/app", "ref": "refs/heads/main"})
+    candidate = {"kind": "git", "identity": "qualified-content", "snapshot": {"head_sha": "a" * 40}}
+    retained = remote_state(delivery, monkeypatch, destination, candidate)
+    retained.update(progress="qualified", approval=None)
+    monkeypatch.setattr(delivery.d, "_fresh", lambda *a, **k: copy.deepcopy(retained))
+    monkeypatch.setattr(delivery.d, "_git", lambda root, *args: (
+        "https://github.com/acme/app.git" if args[0] == "remote" else "" if args[0] in {"status", "check-ref-format"}
+        else "a" * 40))
+    monkeypatch.setattr(delivery.d, "_get_json", lambda service, path: {"sha": "a" * 40})
+    if kind == "github_ref":
+        with pytest.raises(delivery.d.WorkflowError, match="retained approval"):
+            delivery.d.observe_destination(delivery.db, **delivery.args)
+        assert delivery.d.prepare_delivery(delivery.db, **delivery.args)["subject"]["operation"] == "push"
+    else:
+        assert delivery.d.observe_destination(delivery.db, **delivery.args)["observed"] == {
+            "ref": "refs/heads/main", "sha": "a" * 40}
+        with pytest.raises(delivery.d.WorkflowError, match="needs no owner approval"):
+            delivery.d.prepare_delivery(delivery.db, **delivery.args)
 
 
 @pytest.mark.parametrize("change", [None, "hash", "size", "yanked", "missing", "duplicate", "version", "name"])

@@ -35,6 +35,21 @@ _BLOCK_REASONS = {
     "missing_evidence", "unavailable", "unsafe", "awaiting_authority",
     "replan_required", "recovery_required", "conflict", "outcome_unknown",
 }
+# How a review ran, weakest first. Anchor records the method it observed; a project sets
+# the minimum per risk level and qualification reports any shortfall.
+REVIEW_METHODS = ("same_session", "separate_session_declared", "separate_session_enforced", "human")
+
+
+def review_meets(method: Any, minimum: Any) -> bool:
+    """Whether a recorded review method is at least the required minimum."""
+    return (method in REVIEW_METHODS and minimum in REVIEW_METHODS
+            and REVIEW_METHODS.index(method) >= REVIEW_METHODS.index(minimum))
+
+
+def review_floor(plan: Mapping[str, Any]) -> str:
+    """The weakest method any project may accept: high-risk or full-rigor work never self-reviews."""
+    return ("separate_session_declared" if plan.get("risk") == "high" or plan.get("rigor") == "full"
+            else "same_session")
 
 
 class WorkflowError(RuntimeError):
@@ -333,7 +348,10 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
             raise WorkflowError("authority_required", "delivery revocation requires human authority")
         result.update(status="active", progress="qualified", approval=None, blocker=None)
         return result
-    if operation == "reconcile_delivery" and delivery_authorized:
+    # A local branch or tag never leaves the machine, so qualified work reaches it without approval.
+    local_delivery = (state["progress"] == "qualified"
+                      and (state["plan"].get("destination") or {}).get("kind") == "local_git_ref")
+    if operation == "reconcile_delivery" and (delivery_authorized or local_delivery):
         _matching(payload, state)
         for key in ("observer", "evidence_ref"):
             _text(payload.get(key), key)
@@ -431,8 +449,10 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
         result.setdefault("measurements", {})[criterion] = payload
     elif operation == "record_review" and progress == "implemented":
         _matching(payload, state)
-        for key in ("reviewer", "evidence_ref", "independence", "reviewer_authentication"):
+        for key in ("reviewer", "evidence_ref"):
             _text(payload.get(key), key)
+        if payload.get("method") not in REVIEW_METHODS:
+            raise ValueError("review method must be one of " + ", ".join(REVIEW_METHODS))
         if payload.get("status") not in {"satisfied", "failed", "unavailable"}:
             raise ValueError("invalid review status")
         result["review_result"] = payload
@@ -461,11 +481,18 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
             raise WorkflowError("stale_evidence", "a review criterion must cite the recorded review")
         if review.get("status") != "satisfied":
             raise WorkflowError("review_required", "review has unresolved findings")
-        if (review.get("kind") != "independent" or review["reviewer"] == state["candidate"]["producer"]
-                or review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")
-                or review.get("distinct_session") is not True or review.get("separate_read_only_accepted_task") is not True):
-            rigor = state["plan"].get("rigor", "direct")
-            raise WorkflowError("review_required", f"{rigor}-rigor work requires independent review by a host-assigned reviewer")
+        minimum = payload.get("review_minimum")
+        if minimum not in REVIEW_METHODS or not review_meets(minimum, review_floor(state["plan"])):
+            raise ValueError("qualification requires a review_minimum at or above the plan's floor")
+        method = review.get("method")
+        if method != "same_session" and review["reviewer"] == state["candidate"]["producer"]:
+            raise WorkflowError("review_required", "a separate-session review cannot come from the producing task")
+        if not review_meets(method, minimum):
+            raise WorkflowError(
+                "review_required",
+                f"review method {method} is below this project's {state['plan'].get('risk')}-risk minimum "
+                f"{minimum}; record a review that meets it",
+            )
         result.update(phase="deliver", progress="qualified", qualification=payload)
     elif operation == "approve_delivery" and progress == "qualified":
         _matching(payload, state)

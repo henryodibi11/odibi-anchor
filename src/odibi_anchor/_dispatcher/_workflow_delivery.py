@@ -25,6 +25,7 @@ from odibi_anchor.codebase._workflow import (
     digest,
     read_workflow,
     reconciliation_evidence,
+    review_meets,
     transition_workflow,
 )
 
@@ -131,10 +132,8 @@ def _fresh(path, session_state, workflow_id, *, allow_unknown=False):
                    and (state.get("blocker") or {}).get("kind") == "outcome_unknown")
     if not state.get("qualification") or (state["status"] != "active" and not reconciling):
         raise WorkflowError("missing_evidence", "delivery requires active retained qualification")
-    review = state["qualification"]["review"]
-    if (review.get("separate_read_only_accepted_task") is not True
-            or review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")):
-        raise WorkflowError("review_required", "delivery requires a host-assigned independent reviewer")
+    if not review_meets(state["qualification"]["review"].get("method"), state["qualification"].get("review_minimum")):
+        raise WorkflowError("review_required", "delivery requires a review that meets the project's minimum")
     if collect_candidate(path, session_state=session_state, workflow_id=workflow_id) != state["candidate"]:
         raise WorkflowError("stale_evidence", "candidate changed after qualification")
     completion = producer_completion(path, session_state=session_state, producer=state["candidate"]["producer"])
@@ -271,13 +270,16 @@ def prepare_delivery(path, *, session_state, workflow_id):
     if state["progress"] != "qualified":
         raise WorkflowError("invalid_transition", "approval requires qualified work")
     destination = _destination(state, session_state)
+    if destination["kind"] == "local_git_ref":
+        raise WorkflowError("invalid_transition", "a local Git ref needs no owner approval: update the ref, "
+                                                  "then run workflow verify_delivery")
     subject = {"workflow_id": workflow_id, "generation": state["generation"],
                "owner": state["owner"], "plan_sha256": state["plan_sha256"],
                "candidate_sha256": digest(state["candidate"]),
                "qualification_sha256": digest(state["qualification"]),
                "destination": destination, "operation": _OPERATIONS[destination["kind"]],
-               "review_assurance": state["qualification"]["review"].get("independence"),
-               "reviewer_authentication": state["qualification"]["review"].get("reviewer_authentication", "none")}
+               "review_method": state["qualification"]["review"]["method"],
+               "review_minimum": state["qualification"]["review_minimum"]}
     return {"kind": "workflow_delivery_request", "subject": subject,
             "approval_response": challenge_for(subject, "APPROVE")[1], "authority_granted": False}
 
@@ -335,14 +337,18 @@ def request_delivery_revocation(path, *, session_state, workflow_id, request_id,
 def observe_destination(path, *, session_state, workflow_id, workspace_client=None):
     """Read current destination state without changing it or inferring permission."""
     state = _fresh(path, session_state, workflow_id, allow_unknown=True)
-    if state["progress"] not in {"approved_for_delivery", "delivered"}:
-        raise WorkflowError("authority_required", "delivery readback requires exact retained approval")
     destination = _destination(state, session_state)
+    local = destination["kind"] == "local_git_ref"
+    if state["progress"] not in {"approved_for_delivery", "delivered"} and not (
+            local and state["progress"] == "qualified"):
+        raise WorkflowError("authority_required", "delivery readback requires exact retained approval")
     approval = state["approval"]
-    if (approval.get("qualification_sha256") != digest(state["qualification"])
-            or approval["destination"] != destination
-            or approval["operation"] != _OPERATIONS[destination["kind"]]):
+    if approval is not None and (approval.get("qualification_sha256") != digest(state["qualification"])
+                                 or approval["destination"] != destination
+                                 or approval["operation"] != _OPERATIONS[destination["kind"]]):
         raise WorkflowError("authority_required", "approval does not bind current qualified destination")
+    if approval is None and not local:
+        raise WorkflowError("authority_required", "delivery readback requires exact retained approval")
     candidate = state["candidate"]
     kind = destination["kind"]
     snapshot = candidate["snapshot"]

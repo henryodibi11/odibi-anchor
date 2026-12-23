@@ -90,7 +90,7 @@ def portfolio_schema() -> dict[str, Any]:
         "projects": {
             "key": "safe_id",
             "required": ["targets"],
-            "optional": ["repository", "artifact_namespace", "test_python", "test_environments"],
+            "optional": ["repository", "artifact_namespace", "test_python", "test_environments", "review_minimum"],
             "targets": {"key": "host_id", "value": "absolute_path"},
             "test_python": {
                 "key": "host_id",
@@ -109,6 +109,14 @@ def portfolio_schema() -> dict[str, Any]:
                 },
                 "effect": "a workflow pytest or command criterion's environment selects one; "
                           "delivered as ANCHOR_TEST_ENVIRONMENTS for this host",
+            },
+            "review_minimum": {
+                "key": "risk: low | medium | high",
+                "value": "same_session | separate_session_declared | separate_session_enforced | human",
+                "default": {"low": "separate_session_declared", "medium": "separate_session_declared",
+                            "high": "separate_session_enforced"},
+                "effect": "qualification requires a workflow review at least this strong; high-risk and "
+                          "full-rigor work never accept same_session. Delivered as ANCHOR_REVIEW_MINIMUM",
             },
         },
         "personas": {"key": "safe_id", "fields": ["task_mode", "memory_scope"], "advisory": True},
@@ -278,8 +286,16 @@ def _structural(portfolio: Any) -> dict[str, Any]:
     for project_id, project_value in projects.items():
         _safe_project_id(project_id)
         project = _table(project_value, f"projects.{project_id}")
-        _check_keys(project, {"repository", "artifact_namespace", "targets", "test_python", "test_environments"},
-                    f"projects.{project_id}")
+        _check_keys(project, {"repository", "artifact_namespace", "targets", "test_python", "test_environments",
+                              "review_minimum"}, f"projects.{project_id}")
+        from odibi_anchor.codebase._workflow import REVIEW_METHODS
+
+        review_minimum = _table(project.get("review_minimum", {}), f"projects.{project_id}.review_minimum")
+        _check_keys(review_minimum, {"low", "medium", "high"}, f"projects.{project_id}.review_minimum")
+        for risk, method in review_minimum.items():
+            if method not in REVIEW_METHODS:
+                raise ValueError(f"projects.{project_id}.review_minimum.{risk} must be one of "
+                                 + ", ".join(REVIEW_METHODS))
         test_python = _table(project.get("test_python", {}), f"projects.{project_id}.test_python")
         for python_host, python in test_python.items():
             _safe_id(python_host, "test_python host ID")
@@ -544,6 +560,11 @@ def _render(portfolio: dict[str, Any], *, comments: bool = False) -> bytes:
             lines += ["", f"[projects.{_quote(project_id)}.test_python]"]
             for python_host in sorted(project["test_python"]):
                 lines.append(f"{_quote(python_host)} = {_quote(project['test_python'][python_host])}")
+        if project.get("review_minimum"):
+            lines += ["", f"[projects.{_quote(project_id)}.review_minimum]"]
+            for risk in ("low", "medium", "high"):
+                if risk in project["review_minimum"]:
+                    lines.append(f"{risk} = {_quote(project['review_minimum'][risk])}")
         for environment_host in sorted(project.get("test_environments", {})):
             for name in sorted(project["test_environments"][environment_host]):
                 environment = project["test_environments"][environment_host][name]
@@ -820,6 +841,12 @@ def resolve_project(
                 {"ANCHOR_TEST_ENVIRONMENTS": json.dumps(
                     projects[selected[0]]["test_environments"][host], sort_keys=True, separators=(",", ":"))}
                 if projects[selected[0]].get("test_environments", {}).get(host)
+                else {}
+            ),
+            **(
+                {"ANCHOR_REVIEW_MINIMUM": json.dumps(
+                    projects[selected[0]]["review_minimum"], sort_keys=True, separators=(",", ":"))}
+                if projects[selected[0]].get("review_minimum")
                 else {}
             ),
             **(

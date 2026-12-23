@@ -71,12 +71,23 @@ def test_planning_contract_names_records_and_owner_touchpoints():
     assert records[:5] == ["problem", "spec", "work_items", "work_item_reviews", "plan_approval"]
     assert "depends_on" in contract["records"][2]["how"]
     assert contract["owner_touchpoints"] == {
-        "plan_approval": True, "delivery_approval": False, "lessons": True, "blockers": True,
+        "plan_approval": True, "delivery_approval": False, "delivery_approval_exempt_destinations": [],
+        "lessons": True, "blockers": True,
     }
     implementation = contract_for("implementation")
     plan = next(entry for entry in implementation["records"] if entry["record"] == "workflow_plan")
     assert plan["fields"] == ["source_paths", "criteria"]
     assert implementation["owner_touchpoints"]["plan_approval"] is False
+    assert implementation["owner_touchpoints"]["delivery_approval_exempt_destinations"] == ["local_git_ref"]
+
+
+def test_workflow_contract_states_the_review_minimum_for_its_risk(monkeypatch):
+    monkeypatch.delenv("ANCHOR_REVIEW_MINIMUM", raising=False)
+    assert contract_for("implementation", profile={"risk": "high"})["review_requirement"][
+        "workflow_review_minimum"] == "separate_session_enforced"
+    monkeypatch.setenv("ANCHOR_REVIEW_MINIMUM", '{"low": "same_session"}')
+    low = contract_for("implementation", profile={"risk": "low", "rigor": "direct"})["review_requirement"]
+    assert low["workflow_review_minimum"] == "same_session" and low["self_review_allowed"] is True
 
 
 def test_contract_follows_an_accepted_profile_and_notes_documentation_in_a_repository():

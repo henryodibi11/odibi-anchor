@@ -846,9 +846,14 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'before `implemented` (the gate response warns) leaves the task unable to produce a '
         'candidate; recover by replanning and binding a fresh producer. '
         'Check launch_requirements before editing. Plan readiness does not verify host capabilities.',
-        'Workflow `review` findings: an explicit array of objects {"summary": "<nonempty text>", '
-        '"status": "open" | "resolved"}; [] records no findings. Any open finding fails the review, '
-        'even if labelled minor. Nonblocking minor findings apply only to approving work-item reviews.',
+        'Workflow `review` takes review={"verdict": "approve"|"reject", "files_read": [relative paths], '
+        '"criteria": [{"criterion_id", "checked", "result": "pass"|"fail", "reasoning"} for every plan '
+        'criterion], "findings": [{"summary", "status": "open"|"resolved", "reasoning"}]}. Anchor checks '
+        'every criterion is addressed, every cited file exists, at least one changed candidate file was '
+        'read, and an approving verdict has no open finding or failed criterion. Anchor records the '
+        'method it observed: same_session (the producer), separate_session_declared (a separate '
+        'read-only review task in another session) or separate_session_enforced (a host-assigned '
+        'reviewer). A reject verdict fails the review.',
         'Writes require output_format="dict"; transitions require the observed expected_generation '
         'and a unique request_id. Exact retries return historical acknowledgements, not new '
         'observations. Read status to refresh generation. A changed candidate never reuses evidence.',
@@ -861,11 +866,15 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'criterion, close this producer, obtain a new independent workflow `review`, then `qualify`. A plan '
         'change still needs replan. While the old producer is open, rebind it instead.',
         '`implemented` freezes the observed candidate; qualify requires exact measured criteria, '
-        'workflow review and producer gate/learning closure. Every risk level requires a separate '
-        'accepted read-only review task with a host-assigned independent reviewer.',
+        'workflow review and producer gate/learning closure. The review method must meet the '
+        'project\'s minimum for the plan risk (portfolio projects.<id>.review_minimum; default '
+        'separate_session_declared for low and medium, separate_session_enforced for high). High-risk '
+        'and full-rigor work never accept same_session. A review below the minimum stays recorded '
+        'and qualify reports the shortfall.',
         '`prepare_delivery` grants no authority. request_delivery_approval obtains explicit human '
         'candidate-and-destination approval; verify_delivery independently reads that destination. '
-        'Only delivery_verified is complete. No command pushes, merges, publishes or deploys.',
+        'A local_git_ref destination needs no approval: once qualified, update the ref and run '
+        'verify_delivery. Only delivery_verified is complete. No command pushes, merges, publishes or deploys.',
         '`reconciliation`: declare requirements with unique id and method: qualification_criterion '
         'plus criterion_id, or producer_learning. Empty requirements need an explicit reason. '
         'Missing/unsupported contracts stay unavailable; missing evidence stays unsatisfied. '

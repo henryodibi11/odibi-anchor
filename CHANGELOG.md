@@ -2,6 +2,22 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.27] - 2026-12-23
+
+### Changed
+
+- Workflow reviews are evidence records. `workflow review` takes `review` with a verdict, the
+  files read, a check, result and reasoning for every plan criterion, and findings with
+  reasoning. Anchor refuses a review that skips a criterion, cites a missing file, reads no
+  changed file, or approves with open findings or failed criteria.
+- Anchor labels each review by how it ran: `same_session`, `separate_session_declared` or
+  `separate_session_enforced` (a host-assigned reviewer). Portfolio
+  `projects.<id>.review_minimum` sets the minimum per risk (default: declared for low and
+  medium, enforced for high). A review below it stays recorded and qualification names the
+  shortfall. High-risk and full-rigor work never accept `same_session`.
+- A `local_git_ref` destination needs no owner approval: qualified work is read back from the
+  local ref with `verify_delivery`. Push, merge, publish and deploy still need approval.
+
 ## [0.4.26] - 2026-12-23
 
 ### Changed

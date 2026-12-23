@@ -70,10 +70,9 @@ def qualification(state):
         {**bound, "criterion_id": ac, "method": "pytest", "status": "satisfied",
          "evidence_ref": "test:retained", "collector": "pytest:isolated"}
         for ac in ("AC1", "AC2")
-    ], "review": {**bound, "kind": "independent", "reviewer": "agent:reviewer",
-                  "reviewer_authentication": "host_assignment", "assignment_id": "review:1",
-                  "distinct_session": True, "separate_read_only_accepted_task": True,
-                  "status": "satisfied", "evidence_ref": "review:retained"}}
+    ], "review": {**bound, "method": "separate_session_enforced", "reviewer": "agent:reviewer",
+                  "status": "satisfied", "evidence_ref": "review:retained"},
+        "review_minimum": "separate_session_enforced"}
 
 
 def approval(state):
@@ -208,22 +207,50 @@ def test_evidence_requires_all_criteria_and_exact_candidate(run):
         run("qualify", payload)
 
 
-@pytest.mark.parametrize("kind,reviewer", [("self", "agent:implementer"), ("independent", "agent:implementer")])
-def test_high_risk_cannot_self_qualify(run, kind, reviewer):
+@pytest.mark.parametrize("method,reviewer,error", [
+    ("same_session", "agent:implementer", "below this project's high-risk minimum"),
+    ("separate_session_declared", "agent:reviewer", "below this project's high-risk minimum"),
+    ("separate_session_enforced", "agent:implementer", "cannot come from the producing task"),
+])
+def test_high_risk_review_must_meet_the_minimum_from_another_task(run, method, reviewer, error):
     state = implemented(run)
     payload = qualification(state)
-    payload["review"].update(kind=kind, reviewer=reviewer)
-    with pytest.raises(workflow.WorkflowError, match="independent review"):
+    payload["review"].update(method=method, reviewer=reviewer)
+    with pytest.raises(workflow.WorkflowError, match=error):
+        run("qualify", payload)
+
+
+def test_high_risk_minimum_cannot_drop_below_a_separate_session(run):
+    payload = qualification(implemented(run))
+    payload.update(review_minimum="same_session")
+    payload["review"].update(method="same_session", reviewer="agent:implementer")
+    with pytest.raises(ValueError, match="floor"):
         run("qualify", payload)
 
 
 @pytest.mark.parametrize("plan", ["low"], indirect=True)
-def test_low_risk_self_review_is_not_independent(run):
+def test_low_risk_same_session_review_qualifies_only_where_the_project_allows_it(run):
     state = implemented(run)
     payload = qualification(state)
-    payload["review"].update(kind="self", reviewer="agent:implementer")
-    with pytest.raises(workflow.WorkflowError, match="independent review"):
-        run("qualify", payload)
+    payload["review"].update(method="same_session", reviewer="agent:implementer")
+    with pytest.raises(workflow.WorkflowError, match="below this project's low-risk minimum"):
+        run("qualify", {**payload, "review_minimum": "separate_session_declared"})
+    assert run("qualify", {**payload, "review_minimum": "same_session"})["progress"] == "qualified"
+
+
+def test_local_branch_delivery_needs_no_owner_approval(run, plan):
+    local = {**plan, "destination": {"kind": "local_git_ref", "ref": "refs/heads/impl"}}
+    run("replan", {"reason": "deliver to the local working branch", "plan": local})
+    state = run("qualify", qualification(implemented(run)))
+    state = run("reconcile_delivery", {**readback(state), "outcome": "delivered"})
+    assert state["progress"] == "delivered" and state["approval"] is None
+    assert run("verify_delivery", readback(state))["status"] == "completed"
+
+
+def test_outward_delivery_still_needs_owner_approval(run):
+    state = run("qualify", qualification(implemented(run)))
+    with pytest.raises(workflow.WorkflowError, match="cannot reconcile_delivery"):
+        run("reconcile_delivery", {**readback(state), "outcome": "delivered"})
 
 
 def test_qualification_does_not_authorize_delivery(run):
@@ -515,9 +542,9 @@ def test_full_rigor_requires_independent_review_and_cannot_be_lowered(run, owner
             run("replan", {"reason": "avoid review", "plan": lowered})
     state = implemented(run)
     payload = qualification(state)
-    payload["review"].update(kind="self", reviewer="agent:implementer")
-    with pytest.raises(workflow.WorkflowError, match="full-rigor work requires independent review"):
-        run("qualify", payload)
+    payload["review"].update(method="same_session", reviewer="agent:implementer")
+    with pytest.raises(ValueError, match="floor"):
+        run("qualify", {**payload, "review_minimum": "same_session"})
     assert run("qualify", qualification(state))["progress"] == "qualified"
 
 

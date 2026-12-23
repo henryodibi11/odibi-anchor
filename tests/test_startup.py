@@ -1136,7 +1136,7 @@ def test_launch_requirements_do_not_contact_slack_or_create_a_decision_store(tmp
     report = doctor(environment=child)["capabilities"]["workflow"]
     assert report["candidate_capture"] == "fresh_host_receipt_required"
     assert report["slack"] == "absent"
-    assert report["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert report["independent_review"] == "review_record_meeting_project_minimum"
     assert compare_approval_environments(parent, child) == {
         "same_decision_path": False, "parent_slack": "configured_unverified", "child_slack": "absent",
     }

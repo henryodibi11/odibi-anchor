@@ -101,6 +101,9 @@ def lifecycle(tmp_path, monkeypatch):
 
 def advance(anchor, command, **kwargs):
     current = anchor("workflow", output_format="dict")["state"]
+    if "findings" in kwargs:
+        from tests._dispatcher.reviewer import record_for
+        kwargs["review"] = record_for(current, kwargs.pop("findings"))
     return anchor("workflow", command, expected_generation=current["generation"],
                   request_id=f"{command}:{current['generation']}", output_format="dict", **kwargs)["state"]
 
@@ -477,8 +480,8 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
     anchor = resume()
     monkeypatch.setenv("ANCHOR_ROLE", "reviewer")
-    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
-        advance(anchor, "review", findings=[])
+    # The producer's own review is recorded as same_session; it cannot satisfy the project minimum.
+    assert advance(anchor, "review", findings=[])["review_result"]["method"] == "same_session"
     anchor("review")
     anchor = resume()
     assert anchor("gate")["envelope"]["outcome"] in {"succeeded", "succeeded_with_warnings"}
@@ -504,15 +507,19 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
         advance(anchor, "review", findings=[])
     host.issue(role="reviewer", principal="review-agent")
     host.revoke()
-    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
-        advance(anchor, "review", findings=[])
+    # Without a host assignment the separate review task is recorded as declared.
+    declared = advance(anchor, "review", findings=[])
+    assert declared["review_result"]["method"] == "separate_session_declared"
+    from tests._dispatcher.reviewer import record_for
     ledger = {"review": {**receipt, "call_id": "review", "child": "review-agent", "kind": "review",
                          "task_window_id": review_window, "command": "review", "kwargs": {
-                             "expected_generation": pending["generation"], "request_id": "review", "findings": []}}}
+                             "expected_generation": declared["generation"], "request_id": "review",
+                             "review": record_for(declared)}}}
     from odibi_anchor.codebase._workflow import digest
     expected = digest(ledger["review"])
     reviewed = host.dispatch_child(call_id="review", consume=ledger.pop)["state"]["review_result"]
     assert reviewed["assurance"] == "same_account_child_session" and reviewed["receipt_sha256"] == expected
+    assert reviewed["method"] == "separate_session_enforced"
     assert not ledger and host.current() is None
     assert advance(anchor, "qualify")["progress"] == "qualified"
     ready = anchor("workflow", "check_claim", workflow_id=workflow_id)

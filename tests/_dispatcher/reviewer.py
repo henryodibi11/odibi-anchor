@@ -5,6 +5,24 @@ import subprocess
 import sys
 
 
+def record_for(state, findings=()):
+    """A complete review record for ``state``'s candidate: every criterion passes, each finding kept."""
+    candidate = state["candidate"]
+    snapshot = candidate["snapshot"]
+    changed = (snapshot["changed_paths"] if candidate["kind"] == "git"
+               else list(snapshot["content_changes"]) if candidate["kind"] == "databricks_git_folder"
+               else list(snapshot))
+    findings = [{"summary": item["summary"], "status": item["status"],
+                 "reasoning": item.get("reasoning", "Observed while reading the changed files.")}
+                for item in findings]
+    return {"verdict": "reject" if any(item["status"] == "open" for item in findings) else "approve",
+            "files_read": sorted(changed)[:5],
+            "criteria": [{"criterion_id": criterion["id"], "checked": f"Read the candidate against {criterion['id']}",
+                          "result": "pass", "reasoning": "The changed files meet the expected result."}
+                         for criterion in state["plan"]["criteria"]],
+            "findings": findings}
+
+
 def independent_review(state, findings):
     result = subprocess.run(
         [sys.executable, "-m", "tests._dispatcher.reviewer"],
@@ -33,6 +51,6 @@ if __name__ == "__main__":
     anchor("skill_loaded", "code-comprehension")
     host.issue(role="reviewer", principal="fixture-reviewer")
     reviewed = anchor("workflow", "review", expected_generation=state["generation"],
-                      request_id=f"review:{state['generation']}", findings=findings)["state"]
+                      request_id=f"review:{state['generation']}", review=record_for(state, findings))["state"]
     anchor("learning", "assess", outcome="nothing_reusable_learned")
     print(json.dumps(reviewed))

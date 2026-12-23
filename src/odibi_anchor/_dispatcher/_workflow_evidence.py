@@ -9,13 +9,22 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from odibi_anchor._dispatcher._workflow_admission import work_item_plan_approval, workflow_owner
-from odibi_anchor.codebase._workflow import WorkflowError, canonical, digest, read_workflow
+from odibi_anchor.codebase._workflow import (
+    REVIEW_METHODS,
+    WorkflowError,
+    canonical,
+    digest,
+    read_workflow,
+    review_floor,
+    review_meets,
+)
 
 
 def _accepted_task(path, session_state, task_window_id, *, require_open=False):
@@ -569,9 +578,102 @@ def bind_review(path: str | Path, *, session_state: Any, workflow_id: str) -> di
             "review_candidate_sha256": digest(state["candidate"])}
 
 
-def collect_review(path: str | Path, *, session_state: Any, workflow_id: str,
-                   findings: list[dict[str, Any]]) -> dict[str, Any]:
-    """Bind critique to runtime task separation without claiming authentication."""
+REVIEW_MINIMUM_ENV = "ANCHOR_REVIEW_MINIMUM"
+DEFAULT_REVIEW_MINIMUM = {"low": "separate_session_declared", "medium": "separate_session_declared",
+                          "high": "separate_session_enforced"}
+REVIEW_RECORD_KEYS = {"verdict", "files_read", "criteria", "findings"}
+
+
+def review_minimum(plan: dict[str, Any]) -> str:
+    """The project's minimum review method for this plan's risk, never below the plan's floor.
+
+    The portfolio's ``projects.<id>.review_minimum`` table reaches Anchor as
+    ANCHOR_REVIEW_MINIMUM; bootstrap refuses a launch environment that disagrees with it.
+    """
+    configured = os.environ.get(REVIEW_MINIMUM_ENV)
+    table = dict(DEFAULT_REVIEW_MINIMUM)
+    if configured:
+        try:
+            table.update(json.loads(configured))
+        except (TypeError, ValueError):
+            raise WorkflowError("unavailable", f"{REVIEW_MINIMUM_ENV} is not a JSON object") from None
+    minimum = table.get(plan.get("risk"))
+    if minimum not in REVIEW_METHODS:
+        raise WorkflowError("unavailable", f"{REVIEW_MINIMUM_ENV} names no valid method for {plan.get('risk')} risk")
+    floor = review_floor(plan)
+    return minimum if review_meets(minimum, floor) else floor
+
+
+def _text_field(item: dict[str, Any], key: str, label: str) -> str:
+    value = item.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} requires nonempty {key}")
+    return value
+
+
+def review_record(review: Any, *, state: dict[str, Any], candidate: dict[str, Any],
+                  session_state: Any) -> dict[str, Any]:
+    """Check what a review can prove mechanically: coverage, citations and a consistent verdict.
+
+    Every plan criterion is addressed once, every cited file exists in the candidate's
+    workspace, at least one cited file is a changed candidate file, and an approving
+    verdict has no open finding or failed criterion.
+    """
+    if not isinstance(review, dict) or set(review) != REVIEW_RECORD_KEYS:
+        raise ValueError("review must be an object with exactly: " + ", ".join(sorted(REVIEW_RECORD_KEYS)))
+    record = json.loads(canonical(review))
+    if record["verdict"] not in {"approve", "reject"}:
+        raise ValueError("review verdict must be approve or reject")
+    files = record["files_read"]
+    if (not isinstance(files, list) or not files or len(files) != len(set(map(str, files)))
+            or not all(isinstance(name, str) and name.strip() for name in files)):
+        raise ValueError("review files_read must list each file the review read, at least one, without repeats")
+    snapshot = candidate["snapshot"]
+    if candidate["kind"] == "git":
+        changed, root = set(snapshot["changed_paths"]), Path(session_state.target_root).resolve()
+    elif candidate["kind"] == "databricks_git_folder":
+        changed, root = set(snapshot["content_changes"]), None
+    else:
+        changed, root = set(snapshot), Path(session_state.artifact_root).resolve()
+    for name in files:
+        if name in changed:
+            continue
+        resolved = (root / name).resolve() if root is not None else None
+        if resolved is None or not resolved.is_relative_to(root) or not resolved.is_file():
+            raise ValueError(f"review cites {name}, which is not a file in the candidate")
+    if not changed & set(files):
+        raise ValueError("review must cite at least one changed candidate file: " + ", ".join(sorted(changed)[:10]))
+    expected = [criterion["id"] for criterion in state["plan"]["criteria"]]
+    criteria = record["criteria"]
+    if not isinstance(criteria, list) or not all(isinstance(item, dict) for item in criteria):
+        raise ValueError("review criteria must be a list of objects")
+    for item in criteria:
+        if set(item) != {"criterion_id", "checked", "result", "reasoning"}:
+            raise ValueError("each review criterion has exactly criterion_id, checked, result and reasoning")
+        _text_field(item, "checked", "review criterion")
+        _text_field(item, "reasoning", "review criterion")
+        if item["result"] not in {"pass", "fail"}:
+            raise ValueError("review criterion result must be pass or fail")
+    if sorted(item["criterion_id"] for item in criteria) != sorted(expected):
+        raise ValueError("review must address each plan criterion exactly once: " + ", ".join(expected))
+    findings = record["findings"]
+    if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
+        raise ValueError("review findings must be a list of objects; [] records none")
+    for item in findings:
+        if set(item) != {"summary", "status", "reasoning"}:
+            raise ValueError("each review finding has exactly summary, status and reasoning")
+        _text_field(item, "summary", "review finding")
+        _text_field(item, "reasoning", "review finding")
+        if item["status"] not in {"open", "resolved"}:
+            raise ValueError("review finding status must be open or resolved")
+    if record["verdict"] == "approve" and (
+            any(item["status"] == "open" for item in findings) or any(item["result"] == "fail" for item in criteria)):
+        raise ValueError("an approving review cannot have open findings or failed criteria")
+    return record
+
+
+def collect_review(path: str | Path, *, session_state: Any, workflow_id: str, review: Any) -> dict[str, Any]:
+    """Record a review bound to the exact candidate, labeled with the method Anchor observed."""
     state = read_workflow(path, owner=workflow_owner(session_state), workflow_id=workflow_id)
     if state["progress"] != "implemented" or state["candidate"] is None:
         raise WorkflowError("missing_evidence", "review requires an implemented candidate")
@@ -584,35 +686,24 @@ def collect_review(path: str | Path, *, session_state: Any, workflow_id: str,
     profile = reviewer["task"]["profile"]
     if distinct and (profile["execution_mode"] != "read_only" or profile["work_type"] != "verify"):
         raise WorkflowError("review_required", "independent critique requires an accepted read-only verification task")
-    if state["plan"]["risk"] == "high" and not distinct:
-        raise WorkflowError("review_required", "high-risk work cannot review its own candidate")
-    if state["plan"].get("rigor") == "full" and not distinct:
-        raise WorkflowError("review_required", "full-rigor work cannot review its own candidate")
     if distinct:
         expected = bind_review(path, session_state=session_state, workflow_id=workflow_id)
         if reviewer["task"].get("workflow_binding") != expected:
             raise WorkflowError("stale_evidence", "review task is not bound to this exact plan and candidate")
-    if not isinstance(findings, list):
-        raise ValueError("review findings must be an explicit array")
-    findings = json.loads(canonical(findings))
-    for finding in findings:
-        if (not isinstance(finding, dict) or not isinstance(finding.get("summary"), str)
-                or not finding["summary"].strip() or finding.get("status") not in {"resolved", "open"}):
-            raise ValueError("each review finding requires summary and open/resolved status")
+    separate = distinct and reviewer["identity"]["session_id"] != producer["identity"]["session_id"]
+    method = "separate_session_declared" if separate else "same_session"
+    if not review_meets(method, review_floor(state["plan"])):
+        raise WorkflowError("review_required", "high-risk or full-rigor work needs a review from a separate session")
+    record = review_record(review, state=state, candidate=candidate, session_state=session_state)
     return {"plan_sha256": state["plan_sha256"], "candidate_sha256": digest(candidate),
             "subject_type": "implementation",
-            "subject": {"schema_version": "anchor.review_subject/v1", "subject_type": "implementation",
+            "subject": {"schema_version": "anchor.review_subject/v2", "subject_type": "implementation",
                         "workflow_id": workflow_id, "owner_sha256": digest(state["owner"]),
                         "plan_sha256": state["plan_sha256"], "candidate_sha256": digest(candidate),
-                        "work_item_plan_approval": state.get("admission", {}).get("work_item_plan_approval"),
-                        "reviewer_authentication": "none", "host_observations": "not_collected"},
-            "kind": "independent" if distinct else "self", "reviewer": session_state.task_window_id,
-            "status": "failed" if any(f["status"] == "open" for f in findings) else "satisfied",
-            "findings": findings, "evidence_ref": digest(findings),
-            "independence": "separate_read_only_accepted_task" if distinct else "self_verification",
-            "separate_read_only_accepted_task": distinct,
-            "reviewer_authentication": "none", "evidence_kind": "agent_judgment",
-            "distinct_session": reviewer["identity"]["session_id"] != producer["identity"]["session_id"]}
+                        "work_item_plan_approval": state.get("admission", {}).get("work_item_plan_approval")},
+            "method": method, "reviewer": session_state.task_window_id,
+            "status": "satisfied" if record["verdict"] == "approve" else "failed",
+            "record": record, "evidence_ref": digest(record), "evidence_kind": "agent_judgment"}
 
 
 def runtime_environment(name: str | None = None) -> dict[str, Any]:
@@ -755,10 +846,9 @@ def check_claim(path, *, session_state, workflow_id):
         and check.get("environment_sha256") == digest(runtime_environment(c.get("environment")))
         and check.get("evidence_ref") == digest(check.get("result")) for c in tests
     )
-    reviewed = bool(matches(review) and review.get("kind") == "independent" and review.get("distinct_session")
-                    and review.get("separate_read_only_accepted_task") and review.get("reviewer_principal")
-                    and review.get("reviewer_authentication") == "host_assignment" and review.get("assignment_id")
-                    and review.get("evidence_ref") == digest(review.get("findings")))
+    minimum = review_minimum(state["plan"])
+    reviewed = bool(matches(review) and review_meets(review.get("method"), minimum)
+                    and review.get("evidence_ref") == digest(review.get("record")))
     qualified = bool(terminal and qualification.get("producer_terminal_record_sha256") == terminal
                      and qualification.get("candidate_sha256") == subject and qualification.get("review") == review)
     needs_tests = state["plan"]["execution_mode"] == "source_change" or bool(tests)
@@ -768,7 +858,8 @@ def check_claim(path, *, session_state, workflow_id):
         required["clean_head"] = candidate["snapshot"].get("clean_head") is True
     pending = [key for key, satisfied in required.items() if not satisfied]
     done = not pending and state["status"] in {"active", "completed"}
-    if not state.get("approval"):
+    local = (state["plan"].get("destination") or {}).get("kind") == "local_git_ref"
+    if not state.get("approval") and not local:
         pending.append("owner_approval")
     if read_workflow(path, owner=owner, workflow_id=workflow_id)["generation"] != state["generation"]:
         raise WorkflowError("conflict", "workflow changed during claim verification; refresh")
@@ -776,8 +867,12 @@ def check_claim(path, *, session_state, workflow_id):
             "workflow_id": workflow_id, "generation": state["generation"], "candidate_sha256": subject,
             "head": (candidate or {}).get("snapshot", {}).get("head_sha"), "candidate_current": current,
             "tests_passed": passed, "producer_closed": bool(terminal), "independent_review": reviewed,
+            "review_method": review.get("method"), "review_minimum": minimum,
             "done": done, "pending": pending, "owner_approval_recorded": bool(state.get("approval")),
-            "delivery_authorized": done and state["progress"] == "approved_for_delivery" and bool(state.get("approval")),
+            "owner_approval_required": not local,
+            "delivery_authorized": done and (
+                (local and state["progress"] == "qualified")
+                or (state["progress"] == "approved_for_delivery" and bool(state.get("approval")))),
             "delivery_verified": state["status"] == "completed", "destination_mutation_authorized": False}
 
 
@@ -796,9 +891,14 @@ def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
     review = state.get("review_result")
     if not review:
         raise WorkflowError("review_required", "no retained review evidence")
-    if (review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")
-            or review.get("kind") != "independent" or not review.get("distinct_session")):
-        raise WorkflowError("review_required", "qualification requires a host-assigned independent reviewer")
+    minimum = review_minimum(state["plan"])
+    if not review_meets(review.get("method"), minimum):
+        raise WorkflowError(
+            "review_required",
+            f"the recorded review ran as {review.get('method')}, below this project's "
+            f"{state['plan']['risk']}-risk minimum {minimum}; it stays recorded, but qualification "
+            "needs a review that meets the minimum",
+        )
     criteria = {criterion["id"]: criterion for criterion in state["plan"]["criteria"]}
     measurements = state.get("measurements", {})
     environments = {}
@@ -818,14 +918,14 @@ def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
     checks += [{"plan_sha256": review["plan_sha256"], "candidate_sha256": review["candidate_sha256"],
                 "criterion_id": key, "method": "review", "collector": "anchor.workflow_review",
                 "status": review["status"], "evidence_ref": review["evidence_ref"],
-                "review_kind": review["kind"], "reviewer": review["reviewer"]}
+                "review_method": review["method"], "reviewer": review["reviewer"]}
                for key, criterion in criteria.items() if criterion["method"] == "review"]
     completion = producer_completion(path, session_state=session_state, producer=candidate["producer"])
     return transition_workflow(
         path, owner=owner, workflow_id=workflow_id, expected_generation=expected_generation,
         request_id=request_id, operation="qualify", payload={
             "plan_sha256": state["plan_sha256"], "candidate_sha256": digest(candidate),
-            "checks": checks, "review": review,
+            "checks": checks, "review": review, "review_minimum": minimum,
             "producer_terminal_record_sha256": completion,
         }, public_request=public_request,
     )

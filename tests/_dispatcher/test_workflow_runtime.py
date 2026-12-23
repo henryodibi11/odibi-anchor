@@ -154,8 +154,7 @@ def test_public_lifecycle_requires_measurements_review_and_human_authority(runti
     assert result["metrics"]["passed"] == 1
     assert result["workflow_measurement"]["status"] == "satisfied"
     reviewed = advance(anchor, "review", findings=[])
-    assert reviewed["review_result"]["kind"] == "independent"
-    assert reviewed["review_result"]["reviewer_authentication"] == "host_assignment"
+    assert reviewed["review_result"]["method"] == "separate_session_enforced"
     terminal = finish_producer(anchor)
     qualified = advance(anchor, "qualify")
     assert qualified["progress"] == "qualified" and qualified["completed"] is False
@@ -370,9 +369,9 @@ def test_core_status_packet_has_stable_independently_computed_digest(runtime):
     ).encode()).hexdigest()
 
 
-def test_public_separate_review_task_binds_exact_candidate_without_principal_claim(runtime):
+def test_separate_review_task_without_host_assignment_records_declared_method(runtime):
     anchor, _, _, draft = runtime
-    implemented = implement(runtime)
+    implement(runtime)
     anchor("test", target=["test_report.py"], workflow_criterion="report", output_format="dict")
     anchor("review", output_format="dict")
     anchor("gate", output_format="dict")
@@ -384,10 +383,14 @@ def test_public_separate_review_task_binds_exact_candidate_without_principal_cla
                   acceptance_criteria=["Review the exact implemented bytes"], output_format="dict")
     assert task["workflow"]["binding"]["review_candidate_sha256"]
     anchor("skill_loaded", "code-comprehension", output_format="dict")
-    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
-        anchor("workflow", "review", findings=[], expected_generation=implemented["generation"] + 1,
-               request_id="unassigned", output_format="dict")
-    assert not anchor("workflow", output_format="dict")["state"]["review_result"]
+    from odibi_anchor.codebase._workflow import digest
+    from tests._dispatcher.reviewer import record_for
+
+    current = anchor("workflow", output_format="dict")["state"]
+    reviewed = anchor("workflow", "review", review=record_for(current), expected_generation=current["generation"],
+                      request_id="unassigned", output_format="dict")["state"]["review_result"]
+    assert reviewed["method"] == "separate_session_declared" and "reviewer_principal" not in reviewed
+    assert reviewed["evidence_ref"] == digest(reviewed["record"])
 
 
 def test_public_measurement_uses_the_durability_checkpoint_hook(runtime, monkeypatch):
@@ -613,7 +616,7 @@ def test_check_plan_lists_every_acceptance_problem_and_stores_nothing(runtime):
     status = anchor("workflow", "status", workflow_id=draft["workflow_id"], output_format="dict")
     assert status["state"] == draft
     assert status["acceptance_check"] == {"ready": True, "problems": []}
-    assert status["launch_requirements"]["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert status["launch_requirements"]["independent_review"] == "review_record_meeting_project_minimum"
     assert checked["launch_requirements"] == status["launch_requirements"]
 
 
@@ -912,9 +915,9 @@ def test_workflow_help_documents_producer_order_and_review_findings_schema(runti
     text = anchor("help", "workflow")
     assert ("edit, touched, preflight, test, review, commit, workflow `implemented`, measure each "
             "criterion, gate, learning assess, then hand off for workflow `review` and `qualify`") in text
-    assert "Every risk level requires a separate accepted read-only review task with a host-assigned independent reviewer" in text
-    assert "reviewer_authentication=none" not in text
-    assert '{"summary": "<nonempty text>", "status": "open" | "resolved"}' in text
+    assert "The review method must meet the project's minimum for the plan risk" in text
+    assert "A local_git_ref destination needs no approval" in text
+    assert '"findings": [{"summary", "status": "open"|"resolved", "reasoning"}]' in text
 
 
 @pytest.mark.parametrize("assess", [False, True])
@@ -1040,7 +1043,7 @@ def test_linked_source_requires_current_plan_approval_and_recovery(source_runtim
     measured = anchor("test", target=["test_source.py"], workflow_criterion="constant", output_format="dict")
     assert measured["workflow_measurement"]["status"] == "satisfied"
     reviewed = advance(anchor, "review", findings=[])
-    assert reviewed["review_result"]["reviewer_authentication"] == "host_assignment"
+    assert reviewed["review_result"]["method"] == "separate_session_enforced"
     assert reviewed["review_result"]["subject_type"] == "implementation"
     assert reviewed["review_result"]["subject"]["plan_sha256"] == reviewed["plan_sha256"]
     assert reviewed["review_result"]["subject"]["candidate_sha256"]
