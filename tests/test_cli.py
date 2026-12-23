@@ -6,11 +6,59 @@ import math
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from odibi_anchor import cli
 from odibi_anchor._recovery import attach_recovery, dispatcher_operation
+
+
+@pytest.mark.parametrize('transport', ['exec', 'batch', 'shell'])
+def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
+    from odibi_anchor._dispatcher._project import project_action
+
+    home = tmp_path / 'home'
+    home.mkdir()
+    for name in ('alpha', 'beta'):
+        (tmp_path / name).mkdir()
+        project_action(home, 'create', name=name, target=tmp_path / name, output_format='dict')
+    env = {k: v for k, v in os.environ.items() if not k.startswith('ANCHOR_')}
+    env.update(ANCHOR_HOME=str(home), ANCHOR_PROJECT_ID='alpha',
+               ANCHOR_PROJECT_ROOT=str(tmp_path / 'alpha'),
+               PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+    args = [sys.executable, '-m', 'odibi_anchor.cli', transport]
+    if transport == 'exec':
+        args.append('orient')
+    result = subprocess.run(args, input='' if transport == 'exec' else '{"action":"orient"}\n',
+                            cwd=tmp_path / 'alpha', env=env, capture_output=True, text=True,
+                            encoding='utf-8', timeout=60)
+    assert result.returncode == 0, result.stdout
+    state = json.loads(result.stdout)['result']['envelope']['state']
+    assert state['project'] == 'alpha'
+    assert Path(state['target']) == tmp_path / 'alpha'
+    assert (home / 'workspace' / '.active_project').read_text().strip() == 'beta'
+
+
+def test_direct_route_never_combines_targets_or_accepts_foreign_write(tmp_path, monkeypatch):
+    from odibi_anchor._dispatcher._project import project_action
+    from odibi_anchor.bootstrap import init
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("ANCHOR_HOME", str(home))
+    monkeypatch.setenv("ANCHOR_MEMORY_DB", str(home / "test.db"))
+    for name in ("alpha", "beta"):
+        (tmp_path / name).mkdir()
+        project_action(home, "create", name=name, target=tmp_path / name, output_format="dict")
+    anchor, _, _ = init(root=str(tmp_path / "alpha"), output_format="dict")
+    assert anchor("orient")["envelope"]["state"]["project"] == "alpha"
+    with pytest.raises(RuntimeError, match="write conflicts with bound project"):
+        anchor("work_item", "create", project_id="beta", title="wrong project")
+    monkeypatch.setenv("ANCHOR_PROJECT_ID", "alpha")
+    with pytest.raises(ValueError, match="target"):
+        init(root=str(tmp_path / "beta"))
+    assert not list((home / "workspace" / "projects").glob("*/work_items/*.md"))
 
 
 def test_request_maps_json_to_core_dict_and_classifies_errors():

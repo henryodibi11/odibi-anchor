@@ -169,9 +169,26 @@ def init(
         route_path_identity,
     )
 
-    if route_binding_payload is not None:
+    if route_binding_payload is None:
+        configured_project = os.environ.get("ANCHOR_PROJECT_ID")
+        configured_root = os.environ.get("ANCHOR_PROJECT_ROOT")
+        if configured_project is not None and project is not None and configured_project != project:
+            raise ValueError("project conflicts with ANCHOR_PROJECT_ID")
+        project = configured_project if configured_project is not None else project
+        # Standalone, unregistered targets have no managed namespace to select.
+        if project is not None or (Path(ANCHOR_ROOT_LOCAL) / "workspace" / "projects").is_dir():
+            if configured_root is not None and root is not None and (
+                route_path_identity(configured_root) != route_path_identity(root)
+            ):
+                raise ValueError("root conflicts with ANCHOR_PROJECT_ROOT")
+            route_binding = resolve_route_binding(
+                ANCHOR_ROOT_LOCAL, project=project, target_hint=configured_root if configured_root is not None else root,
+                runtime_instance_id=f"direct:{os.getpid()}",
+            )
+        elif root is None:
+            root = configured_root
+    else:
         route_binding = RouteBinding(**route_binding_payload)
-    if route_binding is not None:
         if project is not None and project != route_binding.project_id:
             raise ValueError("route_binding conflicts with project")
         if root is not None and route_path_identity(root) != route_path_identity(
@@ -181,13 +198,6 @@ def init(
         stale_reason = route_binding_staleness_reason(route_binding)
         if stale_reason is not None:
             raise RuntimeError(f"RouteBinding is stale: {stale_reason}")
-    elif project is not None:
-        route_binding = resolve_route_binding(
-            ANCHOR_ROOT_LOCAL,
-            project=project,
-            target_hint=root,
-            runtime_instance_id=f"direct:{os.getpid()}",
-        )
 
     # Route authority must be resolved before learning recovery. Learning debt
     # is owner-scoped and cannot be queried until boot restores an exact task.
@@ -1913,6 +1923,15 @@ def init(
         else:
             _action_contract = _ACTION_CONTRACTS[action]
         _invocation_resolution = _resolve_invocation(_action_contract, args, kwargs)
+        if route_binding is not None and set(_invocation_resolution.effects) - {"read", "orient"}:
+            if (_SESSION_STATE.active_project != route_binding.project_id
+                    or _SESSION_STATE.route_fingerprint != route_binding.fingerprint()
+                    or _SESSION_STATE.artifact_root != route_binding.artifact_root
+                    or _SESSION_STATE.target_root != route_binding.target_root
+                    or kwargs.get("project_id", route_binding.project_id) != route_binding.project_id
+                    or kwargs.get("project", route_binding.project_id) != route_binding.project_id
+                    or route_binding_staleness_reason(route_binding)):
+                raise RuntimeError("BLOCKED: write conflicts with bound project; rebootstrap the exact route")
         _pre_task_decision = run_pre_dispatch_enforcement(
             action, args, kwargs,
             session_state=_SESSION_STATE,
