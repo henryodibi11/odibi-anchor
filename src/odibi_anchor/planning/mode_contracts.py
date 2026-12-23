@@ -44,7 +44,8 @@ _PLANNING_RECORDS = [
     {"record": "work_item_reviews",
      "how": 'anchor("work_item", "review", ...) with angle, verdict, findings and reviewer'},
     {"record": "plan_approval",
-     "how": 'anchor("work_item", "request_plan_approval", ...) once the reviews satisfy the rigor'},
+     "how": 'high-risk work only: anchor("work_item", "request_plan_approval", ...) once the reviews '
+            'satisfy the rigor; other plans are recorded evidence'},
 ]
 _PROBLEM_RECORD = {"record": "problem", "how": 'anchor("problem", "create"|"update", ...) for the investigation'}
 _WORKFLOW_PLAN = {
@@ -146,7 +147,7 @@ def contract_for(mode: str | None, *, profile: TaskProfile | Mapping[str, Any] |
         + (["artifact_sha256"] if execution == "artifact_only" else []),
         "review_requirement": review,
         "owner_touchpoints": {
-            "plan_approval": resolved.work_type == "design",
+            "plan_approval": resolved.risk == "high",  # Only high-risk plans wait for the owner.
             "delivery_approval": workflow_required,
             "delivery_approval_exempt_destinations": ["local_git_ref"] if workflow_required else [],
             "lessons": True,

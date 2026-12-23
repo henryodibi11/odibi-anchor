@@ -141,14 +141,19 @@ def work_item_plan_approval(state, *, session_state, linked_work_item=None, acce
     )
     from odibi_anchor._recovery import attach_recovery, dispatcher_operation
 
-    if state["plan"]["execution_mode"] != "source_change":
+    # Only high-risk plans need the owner's approval; every other plan is evidence.
+    if state["plan"]["execution_mode"] != "source_change" or state["plan"].get("risk") != "high":
         return None
     admission = state.get("admission") or {}
     retained = admission.get("work_item_plan_approval")
     plan = linked_plan(state["plan"], linked_work_item=linked_work_item, prior=state)
     item_id = plan.get("work_item")
     if item_id is None:
-        return None  # Legitimate standalone workflows keep their existing contract.
+        raise WorkflowError(
+            "plan_approval_required", "a high-risk source workflow requires current plan approval: link a work "
+            "item, review it, request_plan_approval, then workflow replan and accept_plan. Approval never "
+            "comes from agent prose.",
+        )
     root = Path(session_state.artifact_root)
     shown = cast(dict[str, Any], work_item_action(root, "show", item_id, output_format="dict"))
     item = shown["record"]

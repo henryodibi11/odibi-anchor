@@ -948,6 +948,10 @@ def test_out_of_band_source_drift_blocks_artifact_gate_and_workflow_qualificatio
         advance(anchor, "qualify")
 
 
+# A ready spec whose review rates good, as high-risk producers require.
+READY_SPEC = "---\nstatus: ready\npermissions_needed: []\nfiles_touched: [source.py]\n---\n# Fixture\n\n## Problem\nVALUE is wrong.\n\n## Design\nSet VALUE to 2.\n\n## Acceptance Criteria\nWHEN imported, source.VALUE SHALL equal 2.\n\n## Verification\nRun anchor(\"test\") on test_source.py.\n\n## Risks\nNone beyond the constant.\n"
+
+
 @pytest.fixture
 def source_runtime(tmp_path, monkeypatch, request):
     import subprocess
@@ -978,7 +982,9 @@ def source_runtime(tmp_path, monkeypatch, request):
     project_action(home, "create", name="alpha", target=target, output_format="dict")
     provider = SimulatedDatabricksProvider() if kind == "databricks" else None
     linked = {}
-    if kind == "linked":
+    # Only high-risk plans need owner approval, so "linked" is high risk and "linked_low" is not.
+    risk = "high" if kind == "linked" else "low"
+    if kind in {"linked", "linked_low"}:
         from tests._dispatcher.test_work_item_planning import call
 
         item = call(home / "workspace/projects/alpha", "create", title="Correct constant", outcome="VALUE equals 2")
@@ -987,11 +993,11 @@ def source_runtime(tmp_path, monkeypatch, request):
     anchor("orient", output_format="dict")
     anchor("new_session", name="plan_source", inline=True, output_format="dict")
     anchor("task", "Plan constant correction", goal="Make VALUE equal 2", mode="analysis",
-           risk="low", rigor="direct", trust_domain="personal", in_scope=["source.py"],
+           risk=risk, rigor="direct", trust_domain="personal", in_scope=["source.py"],
            constraints=["Do not edit source before plan acceptance"],
            acceptance_criteria=["A bounded plan exists"], output_format="dict", **linked)
     anchor("skill_loaded", "code-comprehension", output_format="dict")
-    plan = {"schema_version": 1, "goal": "Make VALUE equal 2", "risk": "low",
+    plan = {"schema_version": 1, "goal": "Make VALUE equal 2", "risk": risk,
             "execution_mode": "source_change", "scope": ["source.py"], "source_paths": ["source.py"],
             "exclusions": [], "constraints": [], "risks": [], "stop_conditions": [],
             "unresolved_decisions": [], "destination": {"kind": "github_ref", "repository": "acme/app", "ref": "refs/heads/main"},
@@ -1000,12 +1006,13 @@ def source_runtime(tmp_path, monkeypatch, request):
                           "test_targets": ["test_source.py"]}]}
     draft = anchor("workflow", "create", plan=plan, request_id="draft", output_format="dict")["state"]
     anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")
-    anchor("new_session", name="produce_source", inline=True, output_format="dict")
-    kwargs = {"repository_scope": ["source.py"], "accept_unknown_git_state": True} if provider else {}
-    anchor("task", "Implement constant correction", goal="Make VALUE equal 2", mode="implementation",
-           risk="low", rigor="direct", trust_domain="personal", in_scope=["source.py"],
-           constraints=["Only source.py may change"], acceptance_criteria=["VALUE equals 2"],
-           workflow_id=draft["workflow_id"], output_format="dict", **kwargs, **linked)
+    if risk == "high":
+        from odibi_anchor._dispatcher._spec import spec_action
+
+        specs = home / "workspace/projects/alpha/specs"
+        spec_action(specs.parent, "create", name="FIXTURE", content=READY_SPEC, specs_dir=specs, output_format="dict")
+        call(specs.parent, "update", linked["work_item"], specification="FIXTURE")
+    _fresh_producer(anchor, draft["workflow_id"], provider, risk=risk, extra=linked)
     return anchor, target, git
 
 
@@ -1022,7 +1029,7 @@ def test_linked_source_requires_current_plan_approval_and_recovery(source_runtim
     assert anchor("workflow", output_format="dict")["state"] == before
     monkeypatch.setattr("odibi_anchor.owner_approval.request_owner_approval", lambda **kw: dict(APPROVED))
     review(root, item_id, "problem")
-    approved = call(root, "request_plan_approval", work_items=[item_id], rigor="direct")
+    approved = call(root, "request_plan_approval", work_items=[item_id], rigor="direct", spec="FIXTURE")
     planned = advance(anchor, "accept_plan")
     assert planned["admission"]["work_item_plan_approval"]["approval_id"] == approved["plan_approvals"][0]["approval_id"]
     call(root, "update", item_id, scope="changed after acceptance")
@@ -1030,7 +1037,7 @@ def test_linked_source_requires_current_plan_approval_and_recovery(source_runtim
         advance(anchor, "implemented")
     # Re-approval alone must not silently replace the workflow's accepted approval.
     review(root, item_id, "problem")
-    call(root, "request_plan_approval", work_items=[item_id], rigor="direct")
+    call(root, "request_plan_approval", work_items=[item_id], rigor="direct", spec="FIXTURE")
     with pytest.raises(RuntimeError, match="replan"):
         advance(anchor, "implemented")
     advance(anchor, "replan", plan=planned["plan"], reason="Accept revised work item")
@@ -1052,8 +1059,20 @@ def test_linked_source_requires_current_plan_approval_and_recovery(source_runtim
         advance(anchor, "qualify")
 
 
+@pytest.mark.parametrize("source_runtime", ["linked_low"], indirect=True)
+def test_low_risk_linked_source_needs_no_plan_approval(source_runtime):
+    anchor, target, _ = source_runtime
+    planned = advance(anchor, "accept_plan")
+    assert "work_item_plan_approval" not in planned["admission"]
+    anchor("known_bad", changed_files=["source.py"], output_format="dict")
+    (target / "source.py").write_text("VALUE = 2\n")
+    anchor("touched", "source.py", output_format="dict")
+    assert advance(anchor, "implemented")["progress"] == "implemented"
+
+
 @pytest.mark.parametrize("source_runtime", ["linked"], indirect=True)
 def test_foreign_owner_approval_cannot_admit_a_same_id_work_item(source_runtime, monkeypatch, tmp_path):
+    from odibi_anchor._dispatcher._spec import spec_action
     from tests._dispatcher.test_work_item_planning import APPROVED, call, review
 
     anchor, target, _ = source_runtime
@@ -1066,8 +1085,9 @@ def test_foreign_owner_approval_cannot_admit_a_same_id_work_item(source_runtime,
     foreign_path = foreign / "work_items" / path.name
     foreign_path.write_bytes(path.read_bytes())
     monkeypatch.setattr("odibi_anchor.owner_approval.request_owner_approval", lambda **kw: dict(APPROVED))
+    spec_action(foreign, "create", name="FIXTURE", content=READY_SPEC, specs_dir=foreign / "specs", output_format="dict")
     review(foreign, item_id, "design")
-    call(foreign, "request_plan_approval", work_items=[item_id], rigor="direct")
+    call(foreign, "request_plan_approval", work_items=[item_id], rigor="direct", spec="FIXTURE")
     path.write_bytes(foreign_path.read_bytes())
     review(root, item_id, "design")  # A fresh local critique cannot transfer a foreign owner decision.
     before = anchor("workflow", output_format="dict")["state"]
@@ -1087,7 +1107,7 @@ def test_linked_approval_freshness_is_rechecked(source_runtime, monkeypatch, cha
     anchor, target, _ = source_runtime
     root = target.parent / "home/workspace/projects/alpha"
     item_id = call(root, "list")["work_items"][0]["work_item_id"]
-    spec_action(root, "create", name="PLAN", content="# Approved plan\n", specs_dir=root / "specs", output_format="dict")
+    spec_action(root, "create", name="PLAN", content=READY_SPEC.replace("# Fixture", "# Approved plan"), specs_dir=root / "specs", output_format="dict")
     call(root, "update", item_id, specification="plan")
     review(root, item_id, "problem")
     monkeypatch.setattr("odibi_anchor.owner_approval.request_owner_approval", lambda **kw: dict(APPROVED))
@@ -1105,7 +1125,7 @@ def test_linked_approval_freshness_is_rechecked(source_runtime, monkeypatch, cha
         # Stop the unmodified producer before changing its binding, then replan and reenroll.
         anchor("learning", "safe_stop", status="blocked", reason="Rebind higher rigor plan", output_format="dict")
         advance(anchor, "replan", plan={**planned["plan"], "rigor": "full"}, reason="Higher assurance needed")
-        _fresh_producer(anchor, planned["workflow_id"])
+        _fresh_producer(anchor, planned["workflow_id"], risk="high", spec="plan")
     with pytest.raises(RuntimeError, match="current plan approval"):
         advance(anchor, "accept_plan" if change == "rigor" else "implemented")
 
@@ -1616,13 +1636,18 @@ def _produce_and_close(anchor, target, git, value, *, commit=True):
     return implemented
 
 
-def _fresh_producer(anchor, workflow_id, provider=None):
+def _fresh_producer(anchor, workflow_id, provider=None, risk="low", extra=None, spec="FIXTURE"):
     anchor("new_session", name="rework", inline=True, output_format="dict")
     kwargs = {"repository_scope": ["source.py"], "accept_unknown_git_state": True} if provider else {}
+    if risk == "high":
+        kwargs["spec"] = spec
     anchor("task", "Revise candidate after review", goal="Make VALUE equal 2", mode="implementation",
-           risk="low", rigor="direct", trust_domain="personal", in_scope=["source.py"],
+           risk=risk, rigor="direct", trust_domain="personal", in_scope=["source.py"],
            constraints=["Only source.py may change"], acceptance_criteria=["VALUE equals 2"],
-           workflow_id=workflow_id, output_format="dict", **kwargs)
+           workflow_id=workflow_id, output_format="dict", **kwargs, **(extra or {}))
+    if risk == "high":
+        anchor("skill_loaded", "writing-specs", output_format="dict")
+        assert anchor("spec", "review", spec, output_format="dict")["rating"] in {"good", "excellent"}
 
 
 @pytest.mark.parametrize("source_runtime", ["git", "databricks"], indirect=True)
