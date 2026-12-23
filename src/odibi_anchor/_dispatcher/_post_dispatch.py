@@ -619,6 +619,9 @@ def run_post_dispatch(
             # when absent. Historical records/rebind do not pass through here.
             from odibi_anchor._dispatcher._workflow_admission import require_task_workflow
 
+            if task_stage.get("inline_plan"):
+                from odibi_anchor.planning.presets import inline_workflow
+                task_stage["workflow_id"] = inline_workflow(memory_db, session_state, task_stage, task_baseline)
             require_task_workflow(
                 session_state=session_state, profile=staged_profile,
                 trust_domain=task_stage.get("trust_domain"), workflow_id=task_stage["workflow_id"],

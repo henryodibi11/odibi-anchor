@@ -46,12 +46,18 @@ def _prepare(state, assessment):
     return capture
 
 
-def close_task(anchor, state, timings, files_changed, /, *, output_format="dict", not_consulted=False, **assessment):
+def close_task(anchor, state, timings, files_changed, path=None, /, *, output_format="dict", not_consulted=False,
+               run_checks=False, review=None, **assessment):
     if output_format not in ("dict", "json") or type(not_consulted) is not bool:
         raise ValueError("close requires a supported output_format and a boolean not_consulted")
     if not state.task_window_id or not state.active_task_profile or state.terminal_status:
         raise RuntimeError("BLOCKED: close requires an open accepted task; inspect anchor('status')")
     capture = _prepare(state, assessment)
+    if type(run_checks) is not bool or (review is not None and not run_checks):
+        raise ValueError("quick_change review requires run_checks=True")
+    if run_checks:
+        from odibi_anchor.planning.presets import check_inline
+        check_inline(anchor, path, state, review)
     epoch = state.task_verification_epoch
     warnings = []
     if state.active_task_profile.execution_mode == "read_only":
@@ -79,6 +85,8 @@ def close_task(anchor, state, timings, files_changed, /, *, output_format="dict"
         assessment["observation_ids"] = [observation["observation_id"]]
     result = anchor("learning", "assess", **assessment, output_format="dict")
     result["gate_status"] = gate_status
+    if run_checks:
+        result["workflow"] = anchor("workflow", "status", output_format="dict")
     if warnings:
         result.setdefault("warnings", []).extend(warnings)
     if capture is not None:

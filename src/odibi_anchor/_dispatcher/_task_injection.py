@@ -45,6 +45,17 @@ def inject_session_context(
         The 'spec' key is consumed here and NOT passed through.
     """
     injected = dict(kwargs)
+    preset = injected.pop("preset", None)
+    inline_plan = None
+    if preset == "quick_change":
+        inline_plan = dict(
+            schema_version=1, goal=injected.get("goal") or task_text, risk="low", rigor="direct",
+            execution_mode="source_change", source_paths=injected.pop("files"), criteria=injected.pop("checks"),
+            scope=injected["in_scope"], exclusions=injected.get("out_of_scope", []),
+            constraints=injected.get("constraints", []), risks=injected.get("risks", []),
+            stop_conditions=injected.get("stop_conditions", []), unresolved_decisions=[],
+            reconciliation={"requirements": [{"id": "learning", "method": "producer_learning"}]},
+        )
     continuation = injected.pop("continuation", False)
     if type(continuation) is not bool:
         raise TypeError("continuation must be a bool")
@@ -124,7 +135,7 @@ def inject_session_context(
         from odibi_anchor._dispatcher._workflow_runtime import workflow_plan_risk
         inherited = workflow_plan_risk(workflow_db, session_state=session_state,
                                        workflow_id=workflow_id, trust_domain=trust_domain)
-        if inherited is not None and inherited != profile.risk:
+        if inherited is not None and inherited != profile.risk and profile.risk != "high":
             profile = replace(profile, risk=inherited, normalization_notes=(
                 *profile.normalization_notes, f"inherited risk {inherited!r} from workflow {workflow_id}"))
 
@@ -332,6 +343,8 @@ def inject_session_context(
     # contains no live mutable session objects and is committed only after the
     # planner result passes readiness.
     injected["_task_policy_stage"] = {
+        "preset": preset,
+        "inline_plan": inline_plan,
         "profile": profile,
         "context": candidate_context,
         "bps_kernel": candidate_kernel,
