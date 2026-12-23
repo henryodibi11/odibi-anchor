@@ -456,19 +456,18 @@ def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
                 command = "check_artifact"
                 kwargs["criterion_id"] = criterion["id"]
         elif packet["review_required"]:
-            operation.update(kind="workflow_review", required_context=["findings"], reason=(
-                "Supply truthful findings to workflow review at the current generation; all open "
-                "workflow findings block qualification, including minor findings. Full rigor needs "
-                "a separate accepted reviewer task. Do not fabricate an empty findings list."
-            ))
-            if (state["plan"].get("risk") == "high" or state["plan"].get("rigor") == "full"):
-                from odibi_anchor._dispatcher._workflow_evidence import task_closure_state
+            from odibi_anchor._dispatcher._workflow_evidence import task_closure_state
 
-                if task_closure_state(path, state["candidate"]["producer"]) != "closed":
-                    operation.update(kind="producer_closure", required_context=[], reason=(
-                        "Close the producer with applicable review, gate and learning first; then "
-                        "accept a separate read-only reviewer bound to this exact candidate."
-                    ))
+            if task_closure_state(path, state["candidate"]["producer"]) != "closed":
+                operation.update(kind="producer_closure", required_context=[], reason=(
+                    "Close the producer with applicable review, gate and learning first; then "
+                    "hand off this candidate to a host-assigned read-only reviewer."
+                ))
+            else:
+                operation.update(kind="workflow_review", required_context=["reviewer", "findings"], reason=(
+                    "A host-assigned reviewer must inspect this exact candidate in a separate read-only task. "
+                    "All open findings block qualification, including minor findings."
+                ))
         else:
             from odibi_anchor._dispatcher._workflow_evidence import task_closure_state
 

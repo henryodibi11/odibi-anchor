@@ -236,7 +236,6 @@ if variant == "target_drift":
     (target / "source.txt").write_text("Unauthorized target change\n")
 implemented = advance("implemented")
 measured = advance("check_artifact", criterion_id="audit")
-reviewed = advance("review", findings=[])
 review = anchor("review", output_format="dict")
 if variant in {"relative", "ambiguous", "target_drift"}:
     try:
@@ -253,6 +252,10 @@ if variant in {"relative", "ambiguous", "target_drift"}:
 else:
     gate = anchor("gate", output_format="dict")
     closed = anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")
+    import os
+    from tests._dispatcher.reviewer import independent_review
+    os.environ["ANCHOR_HOME"] = str(home)
+    independent_review(measured["state"], [])
     qualified = advance("qualify")
     assert qualified["state"]["progress"] == "qualified"
 '''

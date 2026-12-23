@@ -251,8 +251,7 @@ def _task_closure(
             **base, "state": "open", "remaining": [*remaining, "implemented_candidate", "task_window_gate", "learning_closure"],
             "complete_with": None,
             "completion_prerequisite": "Implement the accepted scope, capture the candidate, measure "
-                                       "criteria and retain required workflow review before gate; "
-                                       "high/full rigor closes the producer before separate review.",
+                                       "criteria and close the producer before independent workflow review.",
             "stop_with": [_SAFE_STOP],
             "resume_with": f"anchor('task_rebind', task_window_id={window!r})",
         }

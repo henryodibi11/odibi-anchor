@@ -118,7 +118,8 @@ def test_high_risk_candidate_with_more_than_fifteen_planned_files_reaches_qualif
     _git(target, "commit", "-m", "replay candidate")
 
     # A self-hosted edit makes the dispatcher stale; the fresh process restores byte-bound state.
-    anchor, _, _ = init(root=str(target), project="replay", output_format="dict")
+    from odibi_anchor.bootstrap import init_host
+    anchor, _, _, host = init_host(root=str(target), project="replay", output_format="dict")
     rebound = anchor("task_rebind", output_format="dict")
     assert rebound["task_window_id"] == producer["task_window_id"]
     assert rebound["continuity"]["restored"]["touched"] == sorted(PLANNED)
@@ -145,6 +146,7 @@ def test_high_risk_candidate_with_more_than_fifteen_planned_files_reaches_qualif
            workflow_id=workflow_id, acceptance_criteria=["Review the exact implemented bytes"],
            output_format="dict")
     anchor("skill_loaded", "code-comprehension", output_format="dict")
+    host.issue(role="reviewer", principal="replay-reviewer")
     reviewed = _advance(anchor, "review", findings=[{"summary": "All planned modules changed", "status": "resolved"}])
     assert reviewed["review_result"]["separate_read_only_accepted_task"] is True
     qualified = _advance(anchor, "qualify")

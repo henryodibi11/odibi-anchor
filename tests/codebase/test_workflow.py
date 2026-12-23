@@ -71,6 +71,8 @@ def qualification(state):
          "evidence_ref": "test:retained", "collector": "pytest:isolated"}
         for ac in ("AC1", "AC2")
     ], "review": {**bound, "kind": "independent", "reviewer": "agent:reviewer",
+                  "reviewer_authentication": "host_assignment", "assignment_id": "review:1",
+                  "distinct_session": True, "separate_read_only_accepted_task": True,
                   "status": "satisfied", "evidence_ref": "review:retained"}}
 
 
@@ -216,11 +218,12 @@ def test_high_risk_cannot_self_qualify(run, kind, reviewer):
 
 
 @pytest.mark.parametrize("plan", ["low"], indirect=True)
-def test_low_risk_self_review_is_sufficient(run):
+def test_low_risk_self_review_is_not_independent(run):
     state = implemented(run)
     payload = qualification(state)
     payload["review"].update(kind="self", reviewer="agent:implementer")
-    assert run("qualify", payload)["progress"] == "qualified"
+    with pytest.raises(workflow.WorkflowError, match="independent review"):
+        run("qualify", payload)
 
 
 def test_qualification_does_not_authorize_delivery(run):

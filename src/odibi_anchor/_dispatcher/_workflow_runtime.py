@@ -26,12 +26,12 @@ from odibi_anchor.codebase._workflow import (
 DEFAULT_APPROVAL_TIMEOUT_MINUTES = 30
 MAX_APPROVAL_TIMEOUT_MINUTES = 240
 OWNER_APPROVAL_COMMANDS = frozenset({"request_delivery_approval", "revoke_delivery"})
-READ_COMMANDS = frozenset({"status", "list", "check_plan", "prepare_delivery", "prepare_revocation"})
+READ_COMMANDS = frozenset({"status", "list", "check_plan", "check_claim", "prepare_delivery", "prepare_revocation"})
 WRITE_COMMANDS = frozenset({"create", "accept_plan", "implemented", "review", "qualify", "check_artifact",
                             "request_delivery_approval", "revoke_delivery", "verify_delivery", "block", "resume", "cancel", "replan"})
 
 
-def workflow_action(path, *, session_state, command="status", workflow_id=None,
+def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None,
                     request_id=None, expected_generation=None, plan=None, findings=None,
                     reason=None, blocker_kind=None, resolution=None, criterion_id=None,
                     timeout_minutes=None, provider=None, in_session_approval=None,
@@ -125,6 +125,13 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None,
         packet = list_workflows(path, owner=workflow_owner(session_state),
                                 offset=0 if offset is None else offset,
                                 limit=100 if limit is None else limit)
+    elif command == "check_claim":
+        from odibi_anchor._dispatcher._workflow_evidence import check_claim
+
+        if not workflow_id or any(v is not None for v in (plan, findings, request_id, expected_generation,
+                                                         reason, blocker_kind, resolution, criterion_id)):
+            raise ValueError("check_claim takes only the exact workflow_id")
+        packet = check_claim(path, session_state=session_state, workflow_id=workflow_id)
     elif command == "status":
         if workflow_id is None:
             packet = workflow_packet(path, session_state=session_state)
@@ -222,6 +229,8 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None,
                     )
                     payload = {"baseline": collect_plan_baseline(path, session_state=session_state, record=record),
                                "authority_ref": "accepted_task:" + session_state.task_window_id}
+                    if assignment:
+                        payload["producer_principal"] = assignment.principal
                     if approval is not None:
                         payload["work_item_plan_approval"] = approval
                 elif command == "check_artifact":
@@ -263,6 +272,14 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None,
                 elif command == "review":
                     operation = "record_review"
                     payload = collect_review(path, session_state=session_state, workflow_id=workflow_id, findings=findings)
+                    if not assignment or assignment.role != "reviewer":
+                        raise WorkflowError("role_required", "a host-assigned reviewer is required")
+                    if (payload["kind"] != "independent" or not payload["distinct_session"]
+                            or assignment.principal == state["admission"].get("producer_principal")):
+                        raise WorkflowError("review_required", "use a separate read-only reviewer for this candidate")
+                    payload.update(reviewer_authentication="host_assignment", reviewer_principal=assignment.principal,
+                                   assignment_id=assignment.assignment_id)
+                    payload["subject"]["reviewer_authentication"] = "host_assignment"
                 elif command == "verify_delivery":
                     payload = observe_destination(path, session_state=session_state, workflow_id=workflow_id)
                     if state["progress"] == "approved_for_delivery" or state["status"] == "blocked":
@@ -528,10 +545,19 @@ def measured_test_steps(path, *, session_state, criterion_id, args, kwargs):
     except ValueError as exc:
         raise rejected(exc, *exact) from exc
     result = yield {**kwargs, "output_format": "dict", **({"environment": name} if name else {})}
+    comparison = None
+    if criteria[0].get("baseline"):
+        from odibi_anchor._dispatcher._workflow_baseline import compare_baseline
+        comparison = compare_baseline(root, state, criteria[0], environment, kwargs.get("timeout") or 600)
     after = collect_candidate(path, session_state=session_state, workflow_id=state["workflow_id"])
     measurement = collect_test_measurement(state=state, before=before, after=after,
                                           criterion_id=criterion_id, targets=targets,
                                           environment_before=environment, result=result)
+    if comparison:
+        measurement["baseline"] = comparison
+        result["baseline"] = comparison
+        if not comparison["satisfied"] or measurement["counts"]["passed"] != 1:
+            measurement["status"] = "failed"
     updated = transition_workflow(
         path, owner=workflow_owner(session_state), workflow_id=state["workflow_id"],
         expected_generation=state["generation"], request_id="test:" + digest(measurement),

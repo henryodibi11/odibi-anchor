@@ -132,20 +132,21 @@ def _fresh(path, session_state, workflow_id, *, allow_unknown=False):
     if not state.get("qualification") or (state["status"] != "active" and not reconciling):
         raise WorkflowError("missing_evidence", "delivery requires active retained qualification")
     review = state["qualification"]["review"]
-    if state["plan"]["risk"] == "high" and (
-        review.get("separate_read_only_accepted_task") is not True
-        or review.get("reviewer_authentication") != "none"
-    ):
-        raise WorkflowError("review_required", "high-risk delivery requires explicit task-separated review provenance")
+    if (review.get("separate_read_only_accepted_task") is not True
+            or review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")):
+        raise WorkflowError("review_required", "delivery requires a host-assigned independent reviewer")
     if collect_candidate(path, session_state=session_state, workflow_id=workflow_id) != state["candidate"]:
         raise WorkflowError("stale_evidence", "candidate changed after qualification")
     completion = producer_completion(path, session_state=session_state, producer=state["candidate"]["producer"])
     if state["qualification"].get("producer_terminal_record_sha256") != completion:
         raise WorkflowError("stale_evidence", "qualification lacks this exact producer terminal proof; requalify")
-    environment = digest(runtime_environment())
-    if any(check.get("environment_sha256") != environment
-           for check in state["qualification"]["checks"] if check["method"] == "pytest"):
-        raise WorkflowError("stale_evidence", "qualification environment changed before delivery")
+    criteria = {c["id"]: c for c in state["plan"]["criteria"]}
+    for check in state["qualification"]["checks"]:
+        if check["method"] in {"pytest", "command"}:
+            name = criteria[check["criterion_id"]].get("environment")
+            environment = runtime_environment(name) if name else runtime_environment()
+            if check.get("environment_sha256") != digest(environment):
+                raise WorkflowError("stale_evidence", "qualification environment changed before delivery")
     return state
 
 

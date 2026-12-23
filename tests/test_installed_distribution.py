@@ -1343,6 +1343,7 @@ def test_base_wheel_preserves_verified_draft_artifact_restore(tmp_path: Path) ->
           str(next(wheels.glob("odibi_anchor-*.whl"))), "pytest>=7.0"],
          environment=environment, timeout=300)
     for name in ("tests/__init__.py", "tests/conftest.py", "tests/_dispatcher/__init__.py",
+                 "tests/_dispatcher/reviewer.py",
                  "tests/_dispatcher/test_workflow_runtime.py", "tests/_dispatcher/test_workflow_restore.py"):
         destination = target / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -3182,12 +3183,13 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             import sys
             from pathlib import Path
 
-            from odibi_anchor.bootstrap import init
+            from odibi_anchor.bootstrap import init_host
 
 
             def initialize(*, root=None, project=None):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    return init(root=root, project=project, output_format="dict")[0]
+                    dispatcher, _, _, host = init_host(root=root, project=project, output_format="dict")
+                    return dispatcher, host
 
 
             def prepare(anchor, name, mode="implementation"):
@@ -3225,8 +3227,9 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
 
             committed = os.environ["COMMITTED"]
             fresh = os.environ["FRESH"]
-            anchor = initialize(root=committed)
+            anchor, host = initialize(root=committed)
             prepare(anchor, "create_alpha")
+            host.issue(role="owner", principal="fixture-owner")
             alpha_created = anchor("project", "create", name="alpha", target=committed, output_format="dict")
             try:
                 anchor("status", output_format="dict")
@@ -3235,7 +3238,7 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             else:
                 raise AssertionError("retained dispatcher did not fail closed")
 
-            anchor = initialize(project="alpha")
+            anchor, host = initialize(project="alpha")
             prepare(anchor, "alpha_records")
             skills = anchor("skills", output_format="dict")
             planning = anchor("skill_loaded", "writing-specs", include_content=True, output_format="dict")
@@ -3275,6 +3278,7 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             bootstrap_source = "".join(notebook_document["cells"][2]["source"])
 
             prepare(anchor, "create_beta")
+            host.issue(role="owner", principal="fixture-owner")
             beta_created = anchor("project", "create", name="beta", target=fresh, output_format="dict")
             anchor("project", "create", name="dirty", target=os.environ["DIRTY"], output_format="dict")
             anchor("project", "create", name="dirty-unborn", target=os.environ["DIRTY_UNBORN"], output_format="dict")
@@ -3282,7 +3286,7 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             anchor("project", "create", name="unborn", target=os.environ["MCP_UNBORN"], output_format="dict")
             alpha_after_beta = anchor("status", output_format="dict")["runtime"]
 
-            anchor = initialize(project="beta")
+            anchor, host = initialize(project="beta")
             prepare(anchor, "inspect_beta", mode="analysis")
             beta_problems = anchor("problem", output_format="dict")
             beta_specs = anchor("spec", output_format="dict")
@@ -3748,7 +3752,8 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
                         for skill in ("writing-specs",):
                             await call("skill_loaded", {"arg0": skill})
                         tools = await call("tools")
-                        switched = await call("project", {"arg0": "use", "arg1": "beta"})
+                        switched = await call("project", {"arg0": "use", "arg1": "beta"},
+                                              response_version=2, expect_error=True)
                         status = await call("project")
                         print(json.dumps({
                             "tool_names": tool_names,
@@ -3896,9 +3901,8 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
         )
         assert mcp_switch["tool_names"] == ["anchor_execute", "anchor_help", "anchor_learning", "anchor_memory", "anchor_task", "anchor_workflow"]
         assert mcp_switch["registered"] == 11
-        assert mcp_switch["switched"]["runtime_binding_unchanged"] is True
-        assert mcp_switch["switched"]["reinitialize_required"] is False
-        assert mcp_switch["status"]["active_project"] == "beta"
+        assert mcp_switch["switched"]["error"]["error_code"] == "role_required"
+        assert mcp_switch["status"]["active_project"] == "alpha"
         assert mcp_switch["status"]["route_binding"]["project_id"] == "alpha"
 
         mcp_restart = json.loads(
@@ -3916,8 +3920,9 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             ).stdout
         )
         assert mcp_restart["tool_names"] == ["anchor_execute", "anchor_help", "anchor_learning", "anchor_memory", "anchor_task", "anchor_workflow"]
-        assert mcp_restart["status"]["active_project"] == "beta"
-        assert Path(mcp_restart["status"]["target_root"]) == fresh.resolve()
+        assert mcp_restart["status"]["active_project"] == "alpha"
+        assert mcp_restart["status"]["dispatcher_project"] == "beta"
+        assert Path(mcp_restart["status"]["dispatcher_target_root"]) == fresh.resolve()
         assert _git_snapshot(committed) == committed_before
         assert _git_snapshot(dirty) == dirty_before
         assert _tree_hashes(fresh) == {}

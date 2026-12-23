@@ -15,6 +15,9 @@ def _git(target, *args):
 
 def advance(anchor, command, **kwargs):
     current = anchor("workflow", output_format="dict")["state"]
+    if command == "review":
+        from tests._dispatcher.reviewer import independent_review
+        return independent_review(current, **kwargs)
     return anchor("workflow", command, expected_generation=current["generation"],
                   request_id=f"{command}:{current['generation']}", output_format="dict", **kwargs)["state"]
 

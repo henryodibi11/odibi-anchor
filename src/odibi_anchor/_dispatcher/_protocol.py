@@ -41,7 +41,7 @@ def protocol_invocation(step: str) -> str:
     if step == "test (for Python changes)":
         return 'anchor("test", target=["<actual focused test path>"])  # choose real affected targets'
     if step == "workflow candidate and criteria (when bound)":
-        return '# Bound producer: workflow implemented, exact criterion measurements, workflow review (high/full: close producer before separate review)'
+        return '# Bound producer: workflow implemented, exact criterion measurements, then close before independent workflow review'
     if step == "learning assess":
         return 'anchor("learning", "assess", outcome="...")'
     if step == "workflow qualify (when bound)":

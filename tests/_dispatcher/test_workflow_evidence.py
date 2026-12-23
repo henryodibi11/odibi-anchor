@@ -244,6 +244,7 @@ def retain_evidence(work, *, skipped=0, close=True):
     transition_workflow(db, owner=workflow_owner(producer), workflow_id=workflow["workflow_id"],
                         expected_generation=2, request_id="measurement", operation="record_check", payload=measurement)
     review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"], findings=[])
+    review.update(reviewer_authentication="host_assignment", assignment_id="fixture-reviewer")
     retained = transition_workflow(db, owner=workflow_owner(producer), workflow_id=workflow["workflow_id"],
                                    expected_generation=3, request_id="review", operation="record_review", payload=review)
     if close:
@@ -264,7 +265,7 @@ def test_only_retained_fresh_evidence_qualifies_and_retry_is_idempotent(work):
     assert first == repeated
     assert first["progress"] == "qualified"
     assert first["completed"] is False
-    assert first["qualification"]["review"]["reviewer_authentication"] == "none"
+    assert first["qualification"]["review"]["reviewer_authentication"] == "host_assignment"
 
 
 def test_retained_skips_block_qualification(work):

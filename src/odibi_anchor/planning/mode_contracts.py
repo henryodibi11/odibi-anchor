@@ -20,13 +20,13 @@ _REVIEW_BY_RIGOR: dict[str, dict[str, Any]] = {
         "plan_reviews_before_owner_approval": 1,
         "distinct_angles": False,
         "required_angles": [],
-        "delivery_review": "self review allowed (unless high risk)",
+        "delivery_review": "independent review required",
     },
     "compact": {
         "plan_reviews_before_owner_approval": 2,
         "distinct_angles": True,
         "required_angles": [],
-        "delivery_review": "self review allowed (unless high risk)",
+        "delivery_review": "independent review required",
     },
     "full": {
         "plan_reviews_before_owner_approval": 4,
@@ -123,7 +123,7 @@ def contract_for(mode: str | None, *, profile: TaskProfile | Mapping[str, Any] |
         notes.append("A source_change task requires a clean initial Git worktree.")
     review = dict(_REVIEW_BY_RIGOR[resolved.rigor])
     review["required_angles"] = list(review["required_angles"])
-    review["self_review_allowed"] = resolved.rigor != "full" and resolved.risk != "high"
+    review["self_review_allowed"] = False
     return {
         "kind": "mode_contract",
         "mode": mode,

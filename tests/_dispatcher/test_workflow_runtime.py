@@ -10,7 +10,7 @@ import pytest
 @pytest.fixture
 def runtime(tmp_path, monkeypatch, request):
     from odibi_anchor._dispatcher._project import project_action
-    from odibi_anchor.bootstrap import init
+    from odibi_anchor.bootstrap import init_host
 
     home = tmp_path / "home"
     target = tmp_path / "target"
@@ -24,7 +24,8 @@ def runtime(tmp_path, monkeypatch, request):
     monkeypatch.setenv("ANCHOR_HOME", str(home))
     monkeypatch.setenv("ANCHOR_MEMORY_DB", str(home / "memory.db"))
     project_action(home, "create", name="alpha", target=target, output_format="dict")
-    anchor, _, _ = init(root=str(target), project="alpha", output_format="dict")
+    anchor, _, _, host = init_host(root=str(target), project="alpha", output_format="dict")
+    request.node.workflow_host = host
     anchor("orient", output_format="dict")
     anchor("new_session", name="workflow_plan", inline=True, output_format="dict")
     with pytest.raises(RuntimeError, match="Fresh substantive artifact tasks require"):
@@ -72,6 +73,9 @@ def runtime(tmp_path, monkeypatch, request):
 
 def advance(anchor, command, **kwargs):
     current = anchor("workflow", output_format="dict")["state"]
+    if command == "review":
+        from tests._dispatcher.reviewer import independent_review
+        return independent_review(current, **kwargs)
     return anchor("workflow", command, expected_generation=current["generation"],
                   request_id=f"{command}:{current['generation']}", output_format="dict", **kwargs)["state"]
 
@@ -150,8 +154,8 @@ def test_public_lifecycle_requires_measurements_review_and_human_authority(runti
     assert result["metrics"]["passed"] == 1
     assert result["workflow_measurement"]["status"] == "satisfied"
     reviewed = advance(anchor, "review", findings=[])
-    assert reviewed["review_result"]["kind"] == "self"
-    assert reviewed["review_result"]["reviewer_authentication"] == "none"
+    assert reviewed["review_result"]["kind"] == "independent"
+    assert reviewed["review_result"]["reviewer_authentication"] == "host_assignment"
     terminal = finish_producer(anchor)
     qualified = advance(anchor, "qualify")
     assert qualified["progress"] == "qualified" and qualified["completed"] is False
@@ -380,13 +384,10 @@ def test_public_separate_review_task_binds_exact_candidate_without_principal_cla
                   acceptance_criteria=["Review the exact implemented bytes"], output_format="dict")
     assert task["workflow"]["binding"]["review_candidate_sha256"]
     anchor("skill_loaded", "code-comprehension", output_format="dict")
-    reviewed = advance(anchor, "review", findings=[])
-    review = reviewed["review_result"]
-    assert review["reviewer"] != implemented["candidate"]["producer"]
-    assert review["separate_read_only_accepted_task"] is True
-    assert review["reviewer_authentication"] == "none"
-    assert review["evidence_kind"] == "agent_judgment"
-    assert advance(anchor, "qualify")["qualification"]["producer_terminal_record_sha256"]
+    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
+        anchor("workflow", "review", findings=[], expected_generation=implemented["generation"] + 1,
+               request_id="unassigned", output_format="dict")
+    assert not anchor("workflow", output_format="dict")["state"]["review_result"]
 
 
 def test_public_measurement_uses_the_durability_checkpoint_hook(runtime, monkeypatch):
@@ -508,7 +509,7 @@ def test_approval_retry_does_not_prompt_again(approved_runtime, monkeypatch):
     assert replay["replayed"] is True and replay["state"] == approved
 
 
-def test_public_pending_owner_approval_is_not_replayed_and_chat_reply_completes(runtime, monkeypatch, tmp_path):
+def test_public_pending_owner_approval_is_not_replayed_and_chat_reply_completes(runtime, monkeypatch, tmp_path, request):
     from odibi_anchor import human_input_owner
     from tests.test_owner_approval import FakeSlack
 
@@ -540,6 +541,9 @@ def test_public_pending_owner_approval_is_not_replayed_and_chat_reply_completes(
     assert anchor("workflow", output_format="dict")["state"] == qualified
     complete = {**pending["available_operations"][1]["kwargs"], "request_id": "approval-2"}
     assert complete["provider"] == "chat_in_session"
+    with pytest.raises(RuntimeError, match="host-assigned owner"):
+        anchor("workflow", "request_delivery_approval", **complete)
+    request.node.workflow_host.issue(role="owner", principal="UOWNER")
     approved = anchor("workflow", "request_delivery_approval", **complete)
     assert approved["state"]["progress"] == "approved_for_delivery" and approved["replayed"] is False
     assert approved["state"]["approval"]["owner_assurance"] == "lower_assurance_single_user_chat_session_assertion"
@@ -829,11 +833,11 @@ def test_returned_operations_capture_measure_and_qualify_without_gate_trap(runti
     assert measure["args"] == ["check_artifact"]
     follow(measure)
     pending_review = anchor("workflow", output_format="dict")["next_operation"]
-    assert pending_review["kind"] == "workflow_review" and "copy_ready" not in pending_review
+    assert pending_review["kind"] == "producer_closure" and "copy_ready" not in pending_review
     # Work-item minor semantics never waive an unresolved workflow finding.
     advance(anchor, "review", findings=[{"summary": "Wording follow-up", "status": "open", "severity": "minor"}])
     assert anchor("workflow", output_format="dict")["state"]["review_result"]["status"] == "failed"
-    assert anchor("context", output_format="dict")["next_operation"]["kind"] == "workflow_review"
+    assert anchor("context", output_format="dict")["next_operation"]["action"] == "gate"
     advance(anchor, "review", findings=[{"summary": "Wording follow-up", "status": "resolved"}])
     gate = follow(anchor("context", output_format="dict")["next_operation"])
     assert gate["envelope"]["effects"]["bookkeeping_only"] is True
@@ -854,7 +858,9 @@ def test_returned_operations_capture_measure_and_qualify_without_gate_trap(runti
     prepared_delivery = follow(anchor("context", output_format="dict")["next_operation"])
     assert prepared_delivery["authority_granted"] is False
     assert prepared_delivery["next_operation"]["status"] == "input_required"
-    assert prepared_delivery["envelope"]["next_operation"] is None
+    pending = prepared_delivery["envelope"]["next_operation"]
+    assert pending["status"] == "input_required" and pending["requires_owner"]
+    assert pending["copy_ready"] is None
 
 
 def test_producer_gate_before_implemented_warns_with_exact_next_operation(runtime):
@@ -1031,7 +1037,7 @@ def test_linked_source_requires_current_plan_approval_and_recovery(source_runtim
     measured = anchor("test", target=["test_source.py"], workflow_criterion="constant", output_format="dict")
     assert measured["workflow_measurement"]["status"] == "satisfied"
     reviewed = advance(anchor, "review", findings=[])
-    assert reviewed["review_result"]["reviewer_authentication"] == "none"
+    assert reviewed["review_result"]["reviewer_authentication"] == "host_assignment"
     assert reviewed["review_result"]["subject_type"] == "implementation"
     assert reviewed["review_result"]["subject"]["plan_sha256"] == reviewed["plan_sha256"]
     assert reviewed["review_result"]["subject"]["candidate_sha256"]

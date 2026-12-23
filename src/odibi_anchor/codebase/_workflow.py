@@ -452,14 +452,11 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
             raise WorkflowError("stale_evidence", "a review criterion must cite the recorded review")
         if review.get("status") != "satisfied":
             raise WorkflowError("review_required", "review has unresolved findings")
-        if (state["plan"]["risk"] == "high" or state["plan"].get("rigor") == "full") and (
-            review.get("kind") != "independent"
-            or review["reviewer"] == state["candidate"]["producer"]
-        ):
-            raise WorkflowError("review_required", ("high-risk" if state["plan"]["risk"] == "high"
-                                                    else "full-rigor") + " work requires independent review")
-        if review.get("kind") not in {"self", "independent"}:
-            raise ValueError("unknown review kind")
+        if (review.get("kind") != "independent" or review["reviewer"] == state["candidate"]["producer"]
+                or review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")
+                or review.get("distinct_session") is not True or review.get("separate_read_only_accepted_task") is not True):
+            rigor = state["plan"].get("rigor", "direct")
+            raise WorkflowError("review_required", f"{rigor}-rigor work requires independent review by a host-assigned reviewer")
         result.update(phase="deliver", progress="qualified", qualification=payload)
     elif operation == "approve_delivery" and progress == "qualified":
         _matching(payload, state)

@@ -8,8 +8,8 @@ from odibi_anchor.planning.task_execution_context import task_execution_context
 
 # docs/guides/agent-first-workflows.md, "Modes are contracts".
 RIGOR_TABLE = {
-    "direct": (1, False, [], "self review allowed (unless high risk)"),
-    "compact": (2, True, [], "self review allowed (unless high risk)"),
+    "direct": (1, False, [], "independent review required"),
+    "compact": (2, True, [], "independent review required"),
     "full": (4, True, ["adversarial"], "independent review required"),
 }
 
@@ -38,7 +38,7 @@ def test_review_requirement_follows_the_rigor_table(rigor):
     assert review["distinct_angles"] is distinct
     assert review["required_angles"] == angles
     assert review["delivery_review"] == delivery
-    assert review["self_review_allowed"] is (rigor != "full")
+    assert review["self_review_allowed"] is False
     high_risk = contract_for("implementation", profile={"rigor": rigor, "risk": "high"})
     assert high_risk["review_requirement"]["self_review_allowed"] is False
 
