@@ -2,6 +2,15 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.25] - 2026-12-23
+
+### Fixed
+
+- Plain CLI and MCP clients can recheck a plan, delivery or revocation decision recorded
+  in the same approval store without submitting owner reply text. Anchor matches the exact
+  subject, operation and recorded owner, and preserves the original assurance. In-session
+  replies still require a trusted host. Independent review requirements are unchanged.
+
 ## [0.4.24] - 2026-12-23
 
 ### Changed
