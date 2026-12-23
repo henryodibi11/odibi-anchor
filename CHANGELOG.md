@@ -18,6 +18,13 @@ All notable changes to Odibi Anchor are documented here. This project follows [S
 - A `local_git_ref` destination needs no owner approval: qualified work is read back from the
   local ref with `verify_delivery`. Push, merge, publish and deploy still need approval.
 
+### Added
+
+- `anchor --portfolio <path> --host-id <host> --project-id <project> exec|batch|shell` binds
+  one portfolio project directly, without host roles or the launch environment's route.
+  Any agent can produce, review and qualify a workflow this way; a review recorded from it
+  is `separate_session_declared` when it runs in its own session.
+
 ## [0.4.26] - 2026-12-23
 
 ### Changed
