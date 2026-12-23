@@ -350,7 +350,8 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     state = packet.get("state")
     if isinstance(state, dict) and state.get("progress") == "draft":
         packet["acceptance_check"] = acceptance_check(state["plan"], DESTINATION_KEYS, criterion_problems)
-    if command in {"check_plan", "create", "replan", "accept_plan", "status"}:
+    if (command in {"check_plan", "create", "replan", "accept_plan", "status"}
+            and packet.get("status") != "unphased_unsupported_collector"):
         from odibi_anchor.launch_diagnostics import workflow_requirements
 
         packet["launch_requirements"] = workflow_requirements()
