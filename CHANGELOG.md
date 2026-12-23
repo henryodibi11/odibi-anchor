@@ -2,6 +2,16 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.26] - 2026-12-23
+
+### Changed
+
+- Doctor and workflow planning now report host receipt requirements, independent review,
+  Slack configuration presence and decision storage source without contacting providers.
+  Startup readiness does not grant authority. Hosts can compare approval environments locally.
+- Startup and memory diagnostics share profile selection. Portfolio reads now digest the
+  same bytes they parse, so an intervening edit cannot supply a newer digest for stale settings.
+
 ## [0.4.25] - 2026-12-23
 
 ### Fixed

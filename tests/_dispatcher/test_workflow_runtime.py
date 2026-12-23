@@ -613,6 +613,8 @@ def test_check_plan_lists_every_acceptance_problem_and_stores_nothing(runtime):
     status = anchor("workflow", "status", workflow_id=draft["workflow_id"], output_format="dict")
     assert status["state"] == draft
     assert status["acceptance_check"] == {"ready": True, "problems": []}
+    assert status["launch_requirements"]["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert checked["launch_requirements"] == status["launch_requirements"]
 
 
 def test_replan_retry_acknowledges_receipt_without_reauthorizing_old_task(runtime):
@@ -909,8 +911,9 @@ def test_workflow_help_documents_producer_order_and_review_findings_schema(runti
     anchor = runtime[0]
     text = anchor("help", "workflow")
     assert ("edit, touched, preflight, test, review, commit, workflow `implemented`, measure each "
-            "criterion, workflow `review`, gate, learning assess, then `qualify`") in text
-    assert "close the producer with gate and learning first" in text
+            "criterion, gate, learning assess, then hand off for workflow `review` and `qualify`") in text
+    assert "Every risk level requires a separate accepted read-only review task with a host-assigned independent reviewer" in text
+    assert "reviewer_authentication=none" not in text
     assert '{"summary": "<nonempty text>", "status": "open" | "resolved"}' in text
 
 

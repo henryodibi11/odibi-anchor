@@ -37,6 +37,23 @@ def _portfolio(tmp_path):
     }
 
 
+def test_setup_digest_covers_parsed_bytes_even_when_config_changes(tmp_path, monkeypatch):
+    path = tmp_path / "anchor.toml"
+    original = write_portfolio(path, _portfolio(tmp_path))
+    parse = portfolio_module.tomllib.loads
+
+    def concurrent_update(text):
+        parsed = parse(text)
+        path.write_text(text + "\n# owner change\n", encoding="utf-8")
+        return parsed
+
+    monkeypatch.setattr(portfolio_module.tomllib, "loads", concurrent_update)
+    snapshot = load_portfolio_document(path)
+    assert snapshot["sha256"] == original["sha256"]
+    with pytest.raises(ValueError, match="base digest changed"):
+        write_portfolio(path, snapshot["portfolio"], expected_sha256=snapshot["sha256"])
+
+
 def test_deterministic_bytes_ignore_dictionary_insertion_order(tmp_path):
     first = _portfolio(tmp_path)
     second = {

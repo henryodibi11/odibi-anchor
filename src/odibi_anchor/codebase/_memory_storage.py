@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from odibi_anchor._runtime_paths import resolve_runtime_paths
+from odibi_anchor._runtime_paths import resolve_runtime_paths, select_profile
 
 
 def _canonical(value: str | os.PathLike[str]) -> Path:
@@ -17,25 +17,6 @@ def _canonical(value: str | os.PathLike[str]) -> Path:
 
 def _overlap(left: Path, right: Path) -> bool:
     return left == right or left in right.parents or right in left.parents
-
-
-def _selected_profile(config: Mapping[str, Any], environment: Mapping[str, str]) -> tuple[str | None, Mapping[str, Any]]:
-    profiles = config.get("environment", {}).get("profiles", {})
-    requested = environment.get("ANCHOR_PROFILE")
-    if requested:
-        if requested not in profiles:
-            raise ValueError(
-                f"Unknown ANCHOR_PROFILE {requested!r}; expected one of {sorted(profiles)}"
-            )
-        return requested, profiles[requested]
-    if environment.get("DATABRICKS_RUNTIME_VERSION") and "databricks" in profiles:
-        return "databricks", profiles["databricks"]
-    if environment.get("CI") and "ci" in profiles:
-        return "ci", profiles["ci"]
-    for name, candidate in profiles.items():
-        if candidate.get("platform") == "local" and candidate.get("home") and Path(candidate["home"]).is_dir():
-            return name, candidate
-    return None, {}
 
 
 def resolve_memory_storage(
@@ -53,12 +34,12 @@ def resolve_memory_storage(
         try:
             from odibi_anchor._dispatcher._boot import _load_config
 
-            cfg = _load_config()
+            cfg = _load_config(env.get("ANCHOR_PROJECT_ROOT"))
         except (ImportError, OSError, ValueError):  # pragma: no cover - standalone package fallback
             cfg = {}
     else:
         cfg = config
-    profile_name, profile = _selected_profile(cfg, env)
+    profile_name, profile = select_profile(cfg, env)
     runtime = resolve_runtime_paths(profile.get("anchor_root"), environment=env)
     if env.get("ANCHOR_MEMORY_DB"):
         raw, source = env["ANCHOR_MEMORY_DB"], "environment:ANCHOR_MEMORY_DB"

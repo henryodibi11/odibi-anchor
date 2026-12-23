@@ -1205,12 +1205,14 @@ def _route_step(
 
 def _fresh_compute_plan(*, config_path: str | os.PathLike[str], host_id: str, project_id: str) -> dict[str, Any]:
     """Walk a fresh compute identity's launch read-only and name each exact next operation."""
+    from odibi_anchor.launch_diagnostics import workflow_requirements
     from odibi_anchor.portfolio import load_portfolio_document, resolve_project
 
     steps: list[dict[str, Any]] = []
     plan: dict[str, Any] = {
         "kind": "fresh_compute_plan",
         "read_only": True,
+        "current_process_requirements": workflow_requirements(),
         "writes": "none; remote snapshot reads stage downloads in self-deleting temporary directories",
         "package": {"name": "odibi-anchor", "version": __version__},
         "config_path": os.fspath(config_path),
@@ -1326,6 +1328,7 @@ def doctor(
     env = os.environ if environment is None else environment
     from odibi_anchor._dispatcher._project import resolve_route_binding, route_binding_diagnostics
     from odibi_anchor._runtime_paths import resolve_resource_root, resolve_runtime_paths
+    from odibi_anchor.launch_diagnostics import workflow_requirements
 
     raw_project = env.get("ANCHOR_PROJECT_ID")
     raw_target = env.get("ANCHOR_PROJECT_ROOT")
@@ -1368,7 +1371,7 @@ def doctor(
             "home": {"path": None, "exists": False, "status": "unconfigured"},
             "database": {"path": None, "exists": False, "status": "unconfigured"},
             "host": {"platform": sys.platform, "databricks": True},
-            "capabilities": {"databricks_sdk": databricks_capability},
+            "capabilities": {"databricks_sdk": databricks_capability, "workflow": workflow_requirements(env)},
             "filesystem": {
                 "resource_root": str(resource_root),
                 "source_checkout": (resource_root / "src" / "odibi_anchor").is_dir(),
@@ -1455,6 +1458,7 @@ def doctor(
         "host": {"platform": sys.platform, "databricks": is_databricks},
         "capabilities": {
             "databricks_sdk": databricks_capability,
+            "workflow": workflow_requirements(env),
         },
         "filesystem": {"resource_root": str(paths.resource_root),
                        "source_checkout": paths.source_checkout,
