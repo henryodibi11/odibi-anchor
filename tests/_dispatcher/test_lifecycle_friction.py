@@ -415,6 +415,46 @@ def test_replayed_measurement_must_match_the_workflow_record(lifecycle):
     assert caught.value.error_code == "test_request_id_conflict"
 
 
+def test_interrupted_producer_retains_checks_and_gate(lifecycle):
+    anchor = lifecycle.anchor
+    state = _implemented(lifecycle)
+    window = state["candidate"]["producer"]
+
+    def resume():
+        client = lifecycle.restart()
+        client("orient")
+        rebound = client("task_rebind", task_window_id=window)
+        assert rebound["task_window_id"] == window
+        return client
+
+    anchor("preflight")
+    anchor = resume()
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor = resume()
+    advance(anchor, "review", findings=[])
+    anchor("review")
+    anchor = resume()
+    assert anchor("gate")["envelope"]["outcome"] in {"succeeded", "succeeded_with_warnings"}
+    anchor = resume()
+    result = anchor("learning", "assess", outcome="nothing_reusable_learned")
+    assert result["terminal_task_record"]["record"]["terminal"]["status"] == "completed"
+    assert advance(anchor, "qualify")["progress"] == "qualified"
+
+
+def test_rebind_invalidates_checks_on_candidate_drift(lifecycle):
+    anchor = lifecycle.anchor
+    _implemented(lifecycle)
+    anchor("preflight")
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor("review")
+    (lifecycle.target / lifecycle.paths[0]).write_text("VALUE = 3\n")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    restored = anchor("task_rebind")["continuity"]
+    assert not restored["restored"].get("verification")
+    assert any(item["kind"] == "verification" for item in restored["not_restored"])
+
+
 def test_delivery_timeout_minutes_is_bounded_and_forwarded(lifecycle, monkeypatch):
     """v0.3.24 rejected timeout_minutes on the workflow action (fixed 5-minute window)."""
     from odibi_anchor import human_input, human_input_owner

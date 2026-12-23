@@ -1560,6 +1560,15 @@ def init(
             return
         if action == "task":
             return  # Task persistence is deferred until post-dispatch acceptance.
+        if action in {"preflight", "test", "review", "gate"} and _SESSION_STATE.workflow_binding:
+            import sqlite3
+
+            from odibi_anchor._dispatcher._task_continuity import record_verification
+            try:
+                record_verification(_DEFAULT_DB_PATH, _SESSION_STATE, entry, result)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                from odibi_anchor._utils._session_state import record_degraded
+                record_degraded("verification_continuity", exc)
         if action in {"gate", "checkpoint"} and not passed:
             return  # Preserve the prior persisted learn-debt state on failure.
         if action in ("status", "task", "touched", "safe", "semantic",

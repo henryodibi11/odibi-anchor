@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,88 @@ def _relative(path: str, target_root: Path) -> str:
     return canonical_session_path(path, str(target_root))
 
 
+def _current_candidate(memory_db, session_state):
+    from odibi_anchor._dispatcher._workflow_admission import bound_workflow
+    from odibi_anchor._dispatcher._workflow_evidence import collect_candidate
+
+    state = bound_workflow(memory_db, session_state=session_state)
+    if not state or state['progress'] != 'implemented' or state['status'] != 'active':
+        return None
+    candidate = state['candidate']
+    if candidate['kind'] != 'git' or candidate['producer'] != session_state.task_window_id:
+        return None
+    live = collect_candidate(memory_db, session_state=session_state, workflow_id=state['workflow_id'])
+    return state if candidate == live else None
+
+
+def record_verification(memory_db, session_state, entry, result):
+    """Keep only this producer's successful checks on the frozen Git candidate."""
+    from odibi_anchor.codebase._workflow import digest
+
+    store = _store(memory_db, session_state.task_window_id)
+    record = _read(store)
+    if not record or record['accepted_record_sha256'] != accepted_record_sha256(memory_db, session_state.task_window_id):
+        return
+    previous = record.pop('verification', None)
+    if previous:
+        _write(store, record)  # An interrupted or failed replacement must never resurrect a pass.
+    if not entry['passed'] or entry.get('executed') is False:
+        return
+    state = _current_candidate(memory_db, session_state)
+    if not state:
+        return
+    identity = digest(state['candidate'])
+    checks = previous if previous and previous['candidate'] == identity else {'candidate': identity}
+    action = entry['action']
+    if action == 'test':
+        key = result.get('workflow_measurement', {}).get('criterion_id')
+        measured = state['measurements'].get(key)
+        if not measured or measured['status'] != 'satisfied':
+            return
+        checks['test'] = {'criterion': key, 'digest': digest(measured)}
+    elif action == 'gate':
+        checks['gate'] = session_state.learning_obligation_id
+    else:
+        checks[action] = True
+    record['verification'] = checks
+    _write(store, record)
+
+
+def _verified_actions(memory_db, session_state, checks):
+    from odibi_anchor._dispatcher._workflow_evidence import runtime_environment
+    from odibi_anchor.codebase._workflow import digest
+    from odibi_anchor.codebase.structured_learning_context import active_learning_obligation
+
+    state = _current_candidate(memory_db, session_state)
+    if not state or digest(state['candidate']) != checks['candidate']:
+        return []
+    actions = []
+    if checks.get('preflight') is True:
+        actions.append({'action': 'preflight'})
+    if 'test' in checks:
+        key = checks['test']['criterion']
+        measurement = state['measurements'].get(key)
+        if (not measurement or measurement['status'] != 'satisfied'
+                or digest(measurement) != checks['test']['digest']
+                or measurement['candidate_sha256'] != checks['candidate']):
+            return []
+        criterion = next(c for c in state['plan']['criteria'] if c['id'] == key)
+        if digest(runtime_environment(criterion.get('environment'))) != measurement['environment_sha256']:
+            return []
+        actions.append({'action': 'test', 'test_target': criterion.get('test_targets'),
+                        'evidence_ref': measurement['evidence_ref']})
+    if checks.get('review') is True:
+        actions.append({'action': 'review'})
+    if checks.get('gate'):
+        active = active_learning_obligation(project_id=session_state.active_project,
+                                            task_window_id=session_state.task_window_id)
+        if (not active or active['obligation_id'] != checks['gate']
+                or not active['checkpoint_ref'].startswith('gate:')):
+            return []
+        actions.append({'action': 'gate'})
+    return actions
+
+
 def record_continuity(memory_db, *, session_state, action, kwargs, result, diff_baselines) -> None:
     """Merge one successful known_bad, touched, skill_loaded or spec call into the record."""
     task_window_id = session_state.task_window_id
@@ -129,6 +212,7 @@ def record_continuity(memory_db, *, session_state, action, kwargs, result, diff_
             relative = _relative(str(item), target_root)
             record["known_bad"][relative] = _file_sha256(target_root / relative)
     elif action == "touched" and isinstance(result.get("registered"), str) and "managed_artifact" not in result:
+        record.pop('verification', None)
         relative = result["registered"]
         baseline = diff_baselines.get(relative)
         baseline_sha256 = None
@@ -254,6 +338,18 @@ def restore_continuity(memory_db, *, session_state, files_changed, files_created
             restored["spec"].append(spec["linked_spec"])
         else:
             not_restored.append({"kind": "spec", "name": str(spec.get("linked_spec")), "reason": "content_changed"})
+    if record.get('verification'):
+        try:
+            actions = [] if not_restored else _verified_actions(memory_db, session_state, record['verification'])
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error, StopIteration):
+            actions = []
+        if actions:
+            restored['verification'] = [a['action'] for a in actions]
+            timings.extend({**a, 'elapsed_ms': 0.0, 'error': None, 'passed': True,
+                            'synthetic': 'task_continuity'} for a in actions)
+        else:
+            not_restored.append({'kind': 'verification', 'name': task_window_id,
+                                 'reason': 'candidate_or_evidence_unavailable'})
     return {"status": "restored", "restored": restored, "not_restored": not_restored}
 
 
