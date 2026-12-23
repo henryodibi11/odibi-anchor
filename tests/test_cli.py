@@ -14,7 +14,7 @@ from odibi_anchor import cli
 from odibi_anchor._recovery import attach_recovery, dispatcher_operation
 
 
-@pytest.mark.parametrize('transport', ['exec', 'batch', 'shell'])
+@pytest.mark.parametrize('transport', ['exec', 'batch', 'shell', 'mcp'])
 def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
     from odibi_anchor._dispatcher._project import project_action
 
@@ -27,14 +27,46 @@ def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
     env.update(ANCHOR_HOME=str(home), ANCHOR_PROJECT_ID='alpha',
                ANCHOR_PROJECT_ROOT=str(tmp_path / 'alpha'),
                PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+    beta = home / 'workspace' / 'projects' / 'beta'
+    before = {p: p.read_bytes() for p in beta.rglob('*') if p.is_file()}
+    env.update(ANCHOR_TRUST_DOMAIN='personal', ANCHOR_ROLE='owner')
+    calls = [{'action': 'orient'}]
     args = [sys.executable, '-m', 'odibi_anchor.cli', transport]
     if transport == 'exec':
         args.append('orient')
-    result = subprocess.run(args, input='' if transport == 'exec' else '{"action":"orient"}\n',
+    else:
+        calls.extend([
+            {'action': 'new_session', 'kwargs': {'name': 'routing', 'inline': True}},
+            {'action': 'task', 'args': ['Plan change'], 'kwargs': {'goal': 'Record decision', 'mode': 'planning',
+             'in_scope': ['One project-local work item'],
+             'risk': 'low', 'rigor': 'direct', 'trust_domain': 'personal', 'acceptance_criteria': ['Record saved']}},
+            {'action': 'work_item', 'args': ['create'], 'kwargs': {'title': 'Right project', 'outcome': 'Routed'}},
+            {'action': 'work_item', 'args': ['approve'], 'kwargs': {'approver': 'owner'}},
+        ])
+    if transport == 'mcp':
+        pytest.importorskip('mcp')
+        args = [sys.executable, '-c', '''
+import json, sys
+from odibi_anchor.mcp_server import anchor_execute
+for line in sys.stdin:
+    request = json.loads(line)
+    print(anchor_execute(request.pop('action'), request, response_version=2, response_detail='full'))
+''']
+    result = subprocess.run(args, input='' if transport == 'exec' else ''.join(json.dumps(c)+'\n' for c in calls),
                             cwd=tmp_path / 'alpha', env=env, capture_output=True, text=True,
                             encoding='utf-8', timeout=60)
-    assert result.returncode == 0, result.stdout
-    state = json.loads(result.stdout)['result']['envelope']['state']
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert len(rows) == len(calls), result.stderr[-600:]
+    if transport == 'exec':
+        assert result.returncode == 0
+    else:
+        assert all(r['ok'] for r in rows[:-1]), [r.get('error', {}).get('message') for r in rows]
+        assert rows[-1]['error']['error_code'] == 'role_required'
+        assert rows[-1]['error']['context']['required_role'] == 'owner'
+        assert rows[-2]['result']['qualified_work_item_id'].startswith('alpha:WI-')
+        assert len(list((beta.parent / 'alpha' / 'work_items').glob('WI-*.md'))) == 1
+    assert before == {p: p.read_bytes() for p in beta.rglob('*') if p.is_file()}
+    state = rows[0]['result']['envelope']['state']
     assert state['project'] == 'alpha'
     assert Path(state['target']) == tmp_path / 'alpha'
     assert (home / 'workspace' / '.active_project').read_text().strip() == 'beta'

@@ -723,7 +723,13 @@ def anchor_execute(
                     except Exception as exc:
                         envelope = {"ok": False, "error": error_information(exc)}
                 return _fmt(envelope)
-            result = anchor(request.action, *request.args, **request.kwargs)
+            try:
+                result = anchor(request.action, *request.args, **request.kwargs)
+            except Exception as exc:
+                error = error_information(exc)
+                if "error_code" not in error and "next_operation" not in error:
+                    raise
+                raise ToolError(_fmt({"ok": False, "error": error})) from exc
             return _fmt(_prepare_response(request.action, result, response_detail))
         finally:
             _close_memory_connections()
@@ -921,6 +927,8 @@ def _forward(action: str, arg0: str, fields: dict[str, Any]) -> str:
     }}
     try:
         return anchor_execute(action, args)
+    except ToolError:
+        raise
     except Exception as exc:
         # Keep legacy success bytes and MCP's error signal, but retain the same
         # redacted recovery metadata as v2 without dispatching the action again.
@@ -930,7 +938,7 @@ def _forward(action: str, arg0: str, fields: dict[str, Any]) -> str:
 @mcp.tool()
 def anchor_workflow(
     command: Literal[
-        "status", "list", "check_plan", "create", "accept_plan", "implemented", "review", "qualify",
+        "status", "list", "check_plan", "check_claim", "create", "accept_plan", "implemented", "review", "qualify",
         "check_artifact", "prepare_delivery", "request_delivery_approval",
         "prepare_revocation", "revoke_delivery", "verify_delivery", "block", "resume",
         "cancel", "replan",

@@ -162,6 +162,11 @@ def _state(action: str, result: Any, session_state: Any, protocol: Mapping[str, 
 def _next_from(source: Any, *, default_requires_owner: bool = False) -> dict[str, Any] | None:
     if not isinstance(source, Mapping):
         return None
+    if source.get("status") in {"external_required", "input_required"}:
+        return {"status": source["status"], "kind": source.get("kind"),
+                "reason": _text(source.get("reason") or ""), "copy_ready": None,
+                "requires_owner": bool(source.get("requires_owner") or source.get("kind") == "owner_approval"),
+                "retry_safety": "unknown", "required_context": list(source.get("required_context") or [])}
     copy_ready = source.get("copy_ready")
     if not isinstance(copy_ready, str) or not copy_ready.strip():
         return None
@@ -235,7 +240,7 @@ def _next_operation(result: Any, protocol: Mapping[str, Any], *, workflow=None) 
         for source in (result.get("next_operation"),
                        (result.get("agent_context") or {}).get("next_operation")
                        if isinstance(result.get("agent_context"), Mapping) else None):
-            if isinstance(source, Mapping) and source.get("status") in {"external_required", "input_required", "not_applicable"}:
+            if isinstance(source, Mapping) and source.get("status") == "not_applicable":
                 return None
             prepared = _next_from(source)
             if prepared is not None:
