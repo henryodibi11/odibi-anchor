@@ -1295,23 +1295,16 @@ def test_agent_bootstrap_auto_configures_active_databricks_target(
     factory_targets = []
     observed = {}
 
-    monkeypatch.setattr(
-        project_module,
-        "resolve_active_project",
-        lambda *_args: {
-            "project_id": "python-mastery",
-            "project_root": str(tmp_path / "state" / "workspace" / "projects" / "python-mastery"),
-            "artifact_root": str(tmp_path / "state" / "workspace" / "projects" / "python-mastery"),
-            "target_root": str(target),
-            "project_type": "referenced",
-        },
-    )
+    from types import SimpleNamespace
+    binding = SimpleNamespace(target_root=str(target))
+    monkeypatch.setattr(project_module, "resolve_route_binding", lambda *args, **kwargs: binding)
 
     def fake_autoconfigure(candidate):
         factory_targets.append(Path(candidate))
         return provider, evidence
 
-    def fake_init(*, root, output_format, repository_provider):
+    def fake_init(*, root, output_format, repository_provider, route_binding):
+        assert route_binding is binding
         observed.update(
             root=root,
             output_format=output_format,
@@ -1376,11 +1369,9 @@ def test_agent_bootstrap_scopes_unavailable_active_databricks_target_evidence(
         "reason": "databricks_sdk_client_denied",
         "capabilities": {},
     }
-    monkeypatch.setattr(
-        project_module,
-        "resolve_active_project",
-        lambda *_args: {"project_id": "unavailable", "target_root": str(target)},
-    )
+    from types import SimpleNamespace
+    binding = SimpleNamespace(target_root=str(target))
+    monkeypatch.setattr(project_module, "resolve_route_binding", lambda *args, **kwargs: binding)
     monkeypatch.setattr(
         databricks_module,
         "autoconfigure_databricks_git_folder_repository",
@@ -1388,7 +1379,7 @@ def test_agent_bootstrap_scopes_unavailable_active_databricks_target_evidence(
     )
 
     def fake_init(**kwargs):
-        assert kwargs == {"root": None, "output_format": "dict"}
+        assert kwargs == {"root": None, "output_format": "dict", "route_binding": binding}
 
         def anchor(action, **_kwargs):
             assert action == "orient"

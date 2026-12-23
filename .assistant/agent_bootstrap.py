@@ -664,6 +664,7 @@ if _checkout is None:
             config_path=_config_path,
             project_id=_project_id,
             instruction_root=_instruction_root,
+            create_if_missing=False,
             project_root=globals().get("ANCHOR_PROJECT_ROOT"),
             **({"host_id": _binding["host_id"]} if _binding is not None else {}),
         )

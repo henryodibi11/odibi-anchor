@@ -174,11 +174,13 @@ if Path(_bootstrap.__file__).resolve() != EXPECTED_BOOTSTRAP:
 ANCHOR_HOME.mkdir(parents=True, exist_ok=True)
 _project = importlib.import_module("odibi_anchor._dispatcher._project")
 _explicit_project = os.environ.get("ANCHOR_PROJECT_ID")
+_explicit_target = os.environ.get("ANCHOR_PROJECT_ROOT")
 _route_binding = None
-if _explicit_project is not None:
+if _explicit_project is not None or _explicit_target is not None:
     _route_binding = _project.resolve_route_binding(
         ANCHOR_HOME,
         project=_explicit_project,
+        target_hint=_explicit_target,
         runtime_instance_id=os.environ.get("ANCHOR_RUNTIME_INSTANCE_ID") or f"agent:{uuid.uuid4()}",
     )
 else:
