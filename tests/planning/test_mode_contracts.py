@@ -71,9 +71,10 @@ def test_planning_contract_names_records_and_owner_touchpoints():
     assert records[:5] == ["problem", "spec", "work_items", "work_item_reviews", "plan_approval"]
     assert "depends_on" in contract["records"][2]["how"]
     assert contract["owner_touchpoints"] == {
-        "plan_approval": True, "delivery_approval": False, "delivery_approval_exempt_destinations": [],
+        "plan_approval": False, "delivery_approval": False, "delivery_approval_exempt_destinations": [],
         "lessons": True, "blockers": True,
     }
+    assert contract_for("planning", profile={"risk": "high"})["owner_touchpoints"]["plan_approval"] is True
     implementation = contract_for("implementation")
     plan = next(entry for entry in implementation["records"] if entry["record"] == "workflow_plan")
     assert plan["fields"] == ["source_paths", "criteria"]

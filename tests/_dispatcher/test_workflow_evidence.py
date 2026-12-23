@@ -27,13 +27,24 @@ from tests._dispatcher.reviewer import record_for
 from tests.codebase.test_task_authority import fresh_state, result, state
 
 
+def approve_fixture_plan(root, plan, monkeypatch):
+    from tests._dispatcher.test_work_item_planning import APPROVED, call, review
+
+    item = call(root, "create", title=plan["goal"], outcome=plan["criteria"][0]["expected"])["work_item_id"]
+    plan["work_item"] = item
+    for angle in ("problem", "workplan", "conventions", "adversarial"):
+        review(root, item, angle)
+    with monkeypatch.context() as patch:
+        patch.setattr("odibi_anchor.owner_approval.request_owner_approval", lambda **kw: dict(APPROVED))
+        call(root, "request_plan_approval", work_items=[item], rigor="full")
+
+
 @pytest.fixture
-def work(tmp_path, request):
+def work(tmp_path, request, monkeypatch):
+    from odibi_anchor._dispatcher._workflow_admission import work_item_plan_approval
+
     producer = state(tmp_path)
     producer.trust_domain = "personal"
-    # The authority fixture's WI identifier is only a serialization placeholder;
-    # these evidence-only workflows have no managed work-item plan.
-    producer.linked_work_item = None
     mode = getattr(request, "param", "source_change")
     producer.active_task_profile = normalize_task_profile(
         work_type="change", execution_mode=mode, risk="high", rigor="full",
@@ -46,6 +57,8 @@ def work(tmp_path, request):
             "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "constant", "expected": "VALUE is 2", "method": "pytest",
                           "test_targets": ["tests/test_constant.py"]}]}
+    approve_fixture_plan(Path(producer.artifact_root), plan, monkeypatch)
+    producer.linked_work_item = plan["work_item"]
     db = tmp_path / "authority.db"
     baseline = collect_artifact_baseline(plan, session_state=producer)
     workflow = create_workflow(db, owner=workflow_owner(producer), request_id="create", plan=plan,
@@ -57,6 +70,7 @@ def work(tmp_path, request):
         expected_generation=0, request_id="plan", operation="accept_plan",
         payload={"baseline": {"task_window_id": producer.task_window_id, "artifact_observation": baseline,
                               "accepted_task_record": accepted["record_id"]},
+                 "work_item_plan_approval": work_item_plan_approval(workflow, session_state=producer, accepting=True),
                  "authority_ref": "accepted_task:" + producer.task_window_id},
     )
     if mode == "source_change":
@@ -371,9 +385,10 @@ def test_qualification_rejects_environment_change(work, monkeypatch):
     db, producer, workflow = work
     retain_evidence(work)
     monkeypatch.setattr(_workflow_evidence, "runtime_environment", lambda name=None: {"python": "other"})
-    with pytest.raises(WorkflowError, match="differs from retained measurement"):
+    with pytest.raises(WorkflowError, match="differs from retained measurement.*workflow_criterion") as refused:
         _workflow_evidence.qualify_recorded(db, session_state=producer, workflow_id=workflow["workflow_id"],
                                            expected_generation=4, request_id="qualify")
+    assert refused.value.context["criteria"]
 
 
 def test_new_implementation_clears_previous_measurements_and_review(work):

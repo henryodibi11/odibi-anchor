@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any
 
 DOMAIN = "memory_lifecycle"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 EVALUATIONS = frozenset({"helpful", "not_helpful", "harmful", "superseded"})
-DISPOSITIONS = frozenset({"applied", "irrelevant", "suspect", "superseded"})
+DISPOSITIONS = frozenset({"applied", "irrelevant", "not_consulted", "suspect", "superseded"})
 RECOVERY_UNAVAILABLE = "memory selection recovery is unavailable for the current exact owner"
 
 _V2_DDL = (
@@ -48,7 +48,10 @@ _V3_DDL = (
     "CREATE TRIGGER memory_lifecycle_migrations_no_update BEFORE UPDATE ON memory_lifecycle_migrations BEGIN SELECT RAISE(ABORT,'memory lifecycle migrations are immutable'); END",
     "CREATE TRIGGER memory_lifecycle_migrations_no_delete BEFORE DELETE ON memory_lifecycle_migrations BEGIN SELECT RAISE(ABORT,'memory lifecycle migrations are immutable'); END",
 )
-_DDL = _V2_DDL + _V3_DDL
+_LEGACY_DDL = _V2_DDL + _V3_DDL
+V3_SCHEMA_SHA256 = hashlib.sha256((";\n".join(_LEGACY_DDL) + ";\n").encode()).hexdigest()
+_DISPOSITIONS_DDL = _V2_DDL[-2].replace("'irrelevant'", "'irrelevant','not_consulted'")
+_DDL = (*_V2_DDL[:-2], _DISPOSITIONS_DDL, _V2_DDL[-1], *_V3_DDL)
 SCHEMA_TEXT = ";\n".join(_DDL) + ";\n"
 SCHEMA_SHA256 = hashlib.sha256(SCHEMA_TEXT.encode("utf-8")).hexdigest()
 V2_SCHEMA_SHA256 = hashlib.sha256((";\n".join(_V2_DDL) + ";\n").encode("utf-8")).hexdigest()
@@ -144,7 +147,8 @@ def _expected_objects(version: int) -> list[tuple[Any, ...]]:
     statements = {
         1: _V1_DDL[1:],
         2: _V2_DDL[1:],
-        3: _DDL[1:],
+        3: _LEGACY_DDL[1:],
+        4: _DDL[1:],
     }[version]
     expected_db = sqlite3.connect(":memory:")
     try:
@@ -214,8 +218,17 @@ def _pre_v3_digest(connection: sqlite3.Connection) -> str:
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def _rebuild_dispositions(connection: sqlite3.Connection, table_ddl: str) -> None:
+    # SQLite cannot alter a CHECK constraint. Preserve every immutable row in the transaction.
+    connection.execute("ALTER TABLE memory_dispositions RENAME TO old_dispositions")
+    connection.execute(table_ddl)
+    connection.execute("INSERT INTO memory_dispositions SELECT * FROM old_dispositions")
+    connection.execute("DROP TABLE old_dispositions")
+    connection.execute(_V2_DDL[-1])
+
+
 def initialize_schema(db_path: str | Path) -> dict[str, Any]:
-    """Add or exactly verify lifecycle schema v3 and its immutable recovery history."""
+    """Add or exactly verify lifecycle schema v4 and its immutable recovery history."""
     with _connection(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -229,7 +242,8 @@ def initialize_schema(db_path: str | Path) -> dict[str, Any]:
             ).fetchone()
             supported_v1 = row and tuple(row) == (1, V1_SCHEMA_SHA256)
             supported_v2 = row and tuple(row) == (2, V2_SCHEMA_SHA256)
-            if row and not supported_v1 and not supported_v2 and (
+            supported_v3 = row and tuple(row) == (3, V3_SCHEMA_SHA256)
+            if row and not supported_v1 and not supported_v2 and not supported_v3 and (
                 row["version"] != SCHEMA_VERSION or row["schema_sha256"] != SCHEMA_SHA256
             ):
                 raise RuntimeError("memory lifecycle schema version/checksum mismatch")
@@ -268,6 +282,25 @@ def initialize_schema(db_path: str | Path) -> dict[str, Any]:
                 connection.execute(
                     "INSERT INTO memory_lifecycle_migrations VALUES(?,?,?,?,?,?)",
                     ("memory-lifecycle-v2-to-v3", 2, 3, backup, before, _now()),
+                )
+                connection.execute(
+                    "UPDATE anchor_schema_versions SET version=?,schema_sha256=?,applied_at=? WHERE domain=?",
+                    (3, V3_SCHEMA_SHA256, _now(), DOMAIN),
+                )
+                supported_v3 = True
+            if supported_v3:
+                _verify_objects(connection, version=3)
+                before = _pre_v3_digest(connection)
+                connection.commit()
+                backup = _verified_migration_backup(db_path, version=4)
+                connection.execute("BEGIN IMMEDIATE")
+                _verify_objects(connection, version=3)
+                if _pre_v3_digest(connection) != before:
+                    raise RuntimeError("memory lifecycle changed during v4 migration")
+                _rebuild_dispositions(connection, _DISPOSITIONS_DDL)
+                connection.execute(
+                    "INSERT INTO memory_lifecycle_migrations VALUES(?,?,?,?,?,?)",
+                    ("memory-lifecycle-v3-to-v4", 3, 4, backup, before, _now()),
                 )
                 connection.execute(
                     "UPDATE anchor_schema_versions SET version=?,schema_sha256=?,applied_at=? WHERE domain=?",
@@ -1005,7 +1038,7 @@ def selection_recovery_migration_status(db_path: str | Path) -> dict[str, Any]:
         return {
             "schema_status": "uninitialized", "version": None,
             "target_version": SCHEMA_VERSION, "rollback_eligible": False,
-            "planned_action": "initialize_v3",
+            "planned_action": f"initialize_v{SCHEMA_VERSION}",
         }
     with _readonly_connection(path) as connection:
         tables = {
@@ -1016,7 +1049,7 @@ def selection_recovery_migration_status(db_path: str | Path) -> dict[str, Any]:
             return {
                 "schema_status": "uninitialized", "version": None,
                 "target_version": SCHEMA_VERSION, "rollback_eligible": False,
-                "planned_action": "initialize_v3",
+                "planned_action": f"initialize_v{SCHEMA_VERSION}",
             }
         row = connection.execute(
             "SELECT version,schema_sha256 FROM anchor_schema_versions WHERE domain=?", (DOMAIN,),
@@ -1025,10 +1058,10 @@ def selection_recovery_migration_status(db_path: str | Path) -> dict[str, Any]:
             return {
                 "schema_status": "uninitialized", "version": None,
                 "target_version": SCHEMA_VERSION, "rollback_eligible": False,
-                "planned_action": "initialize_v3",
+                "planned_action": f"initialize_v{SCHEMA_VERSION}",
             }
         version, checksum = row
-        expected = {1: V1_SCHEMA_SHA256, 2: V2_SCHEMA_SHA256, 3: SCHEMA_SHA256}
+        expected = {1: V1_SCHEMA_SHA256, 2: V2_SCHEMA_SHA256, 3: V3_SCHEMA_SHA256, 4: SCHEMA_SHA256}
         if version not in expected or checksum != expected[version]:
             return {
                 "schema_status": "drift", "version": version,
@@ -1041,7 +1074,7 @@ def selection_recovery_migration_status(db_path: str | Path) -> dict[str, Any]:
             return {
                 "schema_status": f"legacy_v{version}", "version": version,
                 "target_version": SCHEMA_VERSION, "rollback_eligible": False,
-                "planned_action": f"migrate_v{version}_to_v3",
+                "planned_action": f"migrate_v{version}_to_v{SCHEMA_VERSION}",
             }
         marker = connection.execute(
             "SELECT * FROM memory_lifecycle_migrations WHERE migration_id=?",
@@ -1110,6 +1143,7 @@ def rollback_recovery_schema(db_path: str | Path) -> dict[str, Any]:
                 )
             if _pre_v3_digest(connection) != marker["pre_v3_digest"]:
                 raise RuntimeError("memory lifecycle v3 rollback refused; pre-v3 rows changed")
+            _rebuild_dispositions(connection, _V2_DDL[-2])
             for statement in reversed(_V3_DDL):
                 kind, name = statement.split()[1:3]
                 normalized = name.split("(", 1)[0]

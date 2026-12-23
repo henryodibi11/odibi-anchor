@@ -2,6 +2,13 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.28] - 2026-12-23
+
+- High-risk workflows require current owner plan approval. Lower-risk plans no longer wait for owner approval. Expanding an accepted file scope raises risk to high. Outward delivery still requires separate authorization.
+- `anchor approvals` lists pending decisions. Remote requests no longer wait for a reply by default. An installation can pin its decision store and channel in `anchor-approvals.toml` beside the virtual environment's `pyvenv.cfg`.
+- `anchor exec ACTION --request-file PATH` accepts UTF-8 JSON or `-` for stdin. In `anchor shell`, `expected_generation: "@last"` uses the last observed workflow state without silently refreshing it.
+- One-call task closure combines gate, unused memory accounting and learning assessment. Stale qualification errors identify which measurements to repeat.
+
 ## [0.4.27] - 2026-12-23
 
 ### Changed

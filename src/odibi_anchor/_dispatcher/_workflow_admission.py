@@ -115,20 +115,26 @@ def workflow_owner(session_state: Any) -> dict[str, str]:
 
 
 def linked_plan(plan, *, linked_work_item=None, prior=None):
-    """Keep a source workflow's declared work item across producers and replans."""
+    """Keep the approved subject across producers and replans."""
     if not isinstance(plan, dict):
         return plan
     prior = prior or {}
     retained = (prior.get("plan", {}).get("work_item")
                 or (prior.get("admission") or {}).get("work_item_plan_approval", {}).get("work_item_id"))
-    if plan.get("execution_mode") != "source_change":
-        if retained:
-            raise WorkflowError("wrong_mode", "linked source workflow cannot change execution mode; create a separate workflow")
+    if retained and plan.get("execution_mode") != prior["plan"]["execution_mode"]:
+        raise WorkflowError("wrong_mode", "linked source workflow cannot change execution mode; create a separate workflow")
+    if plan.get("execution_mode") != "source_change" and plan.get("risk") != "high":
         return plan
     links = {value for value in (retained, linked_work_item, plan.get("work_item")) if value is not None}
     if len(links) > 1:
         raise WorkflowError("wrong_authority", "source workflow cannot replace its linked work item; create a separate workflow")
     return {**plan, "work_item": links.pop()} if links else plan
+
+
+def expands_scope(state, plan):
+    prior = state["plan"] if state.get("admission") else state.get("prior_scope")
+    return bool(prior) and any(set(plan.get(key, [])) - set(prior.get(key, []))
+                               for key in ("source_paths", "artifact_paths"))
 
 
 def work_item_plan_approval(state, *, session_state, linked_work_item=None, accepting=False):
@@ -141,14 +147,19 @@ def work_item_plan_approval(state, *, session_state, linked_work_item=None, acce
     )
     from odibi_anchor._recovery import attach_recovery, dispatcher_operation
 
-    if state["plan"]["execution_mode"] != "source_change":
+    # Only high-risk plans need the owner's approval; every other plan is evidence.
+    if state["plan"].get("risk") != "high":
         return None
     admission = state.get("admission") or {}
     retained = admission.get("work_item_plan_approval")
     plan = linked_plan(state["plan"], linked_work_item=linked_work_item, prior=state)
     item_id = plan.get("work_item")
     if item_id is None:
-        return None  # Legitimate standalone workflows keep their existing contract.
+        raise WorkflowError(
+            "plan_approval_required", "a high-risk workflow requires current plan approval: link a work "
+            "item, review it, request_plan_approval, then workflow replan and accept_plan. Approval never "
+            "comes from agent prose.",
+        )
     root = Path(session_state.artifact_root)
     shown = cast(dict[str, Any], work_item_action(root, "show", item_id, output_format="dict"))
     item = shown["record"]
@@ -195,6 +206,8 @@ def work_item_plan_approval(state, *, session_state, linked_work_item=None, acce
     proof = {"work_item_id": item_id, **{key: chosen.get(key) for key in (
         "approval_id", "fingerprint", "depends_on", "plan_sha256", "authority_ref", "assurance", "spec",
     )}}
+    if accepting and expands_scope(state, plan) and state.get("prior_scope", {}).get("fingerprint") == proof["fingerprint"]:
+        raise WorkflowError("stale_plan", "expanded scope requires an updated work item, review and new owner approval")
     if not accepting and retained != proof:
         raise WorkflowError("stale_plan", "linked work item approval changed; workflow replan and accept_plan are required")
     return proof
@@ -272,6 +285,9 @@ def enforce_workflow_admission(path: str | Path, *, session_state: Any,
         raise WorkflowError("wrong_mode", "data-only compatibility never permits source-write effects")
     state = bound_workflow(path, session_state=session_state)
     if state is None:
+        if "data_write" in effects and session_state.active_task_profile.risk == "high":
+            raise WorkflowError("plan_approval_required", "High-risk data writes require an approved workflow; "
+                                "the unphased data exception cannot authorize them")
         if artifact_targets and planning_record_task(session_state.active_task_profile):
             outside = sorted(str(target) for target in artifact_targets
                              if PurePosixPath(str(target).replace("\\", "/")).parts[:1]
@@ -317,7 +333,8 @@ def enforce_workflow_admission(path: str | Path, *, session_state: Any,
             except ValueError as exc:
                 raise WorkflowError("out_of_scope", "source target escapes the accepted root") from exc
             if relative not in allowed:
-                raise WorkflowError("out_of_scope", "source target is outside the accepted plan")
+                raise WorkflowError("out_of_scope", "source target is outside the accepted plan; narrow the work "
+                                    "or replan at high risk and obtain owner approval before expanding scope")
 
 
 def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
@@ -344,9 +361,9 @@ def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
         if planning_record_task(profile) and not lightweight_artifact_task(profile):
             return {"kind": "workflow_packet", "schema_version": 1, "authority": "projection",
                     "status": "planning_records_unphased", "completed": False,
-                    "delivery_verified": False, "next_step": "request_plan_approval",
-                    "limitation": "Writes only planning records; the owner approves the plan with "
-                                  "work_item request_plan_approval."}
+                    "delivery_verified": False,
+                    "next_step": "request_plan_approval" if profile.risk == "high" else "record_plan_review",
+                    "limitation": "Writes only planning records. Only high-risk plans require owner approval."}
         if lightweight_artifact_task(profile):
             return {"kind": "workflow_packet", "schema_version": 1, "authority": "projection",
                     "status": "lightweight_unphased", "completed": False,

@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any
 
 from odibi_anchor._dispatcher._request_adapter import (
+    MAX_REQUEST_BYTES,
     SCHEMA_VERSION,
     BootstrapError,
     NormalizedRequest,
@@ -77,13 +78,30 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=("json",), default="json", help="JSON transport output (core dict format)")
     commands = parser.add_subparsers(dest="command", required=True)
     exec_state_note = "execute once; separate processes do not share session state"
-    execute = commands.add_parser("exec", help=exec_state_note, description=exec_state_note)
+    execute = commands.add_parser(
+        "exec", help=exec_state_note, description=exec_state_note,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=r'''Windows PowerShell (keep the action outside the JSON):
+  '{"args":["workflow"]}' | Set-Content -Encoding utf8 .\request.json
+  anchor exec help --request-file .\request.json
+  '{"args":["workflow"]}' | anchor exec help --request-file -
+For non-ASCII text in Windows PowerShell 5.1, prefer the UTF-8 file.''',
+    )
     execute.add_argument("action")
-    execute.add_argument("request", nargs="?", default="{}", help="JSON object containing args/kwargs or arg0..argN")
+    source = execute.add_mutually_exclusive_group()
+    source.add_argument("request", nargs="?", help="JSON object containing args/kwargs or arg0..argN")
+    source.add_argument("--request-file", metavar="PATH", help="same JSON object as UTF-8 (optional BOM), "
+                        f"up to {MAX_REQUEST_BYTES} bytes; - reads stdin")
     batch = commands.add_parser("batch", help="boot once and execute a JSON array or JSON-lines stream")
     batch.add_argument("file", nargs="?", default="-", help="UTF-8 input file, or - for stdin")
-    commands.add_parser("shell", help="boot once; read one request JSON object per input line")
+    commands.add_parser(
+        "shell", help="boot once; read one request JSON object per input line",
+        description='For workflow requests, "expected_generation":"@last" uses the workflow ID and generation '
+                    'from the last workflow state returned in this shell. An explicit workflow_id must match. '
+                    'Run workflow status first or after a stale generation error; no automatic refresh or retry.',
+    )
     commands.add_parser("help", help="discover core actions")
+    commands.add_parser("approvals", help="list pending decisions for this installation without answering them")
     commands.add_parser("artifact-schema", help="show native writer/readiness contracts without accessing runtime state")
     artifacts = commands.add_parser("artifacts", help="discover/read exact saved artifacts without bootstrapping or mutation")
     artifacts.add_argument("--home", required=True, help="explicit Anchor home")
@@ -540,7 +558,13 @@ def _read_bounded_utf8(path: str, limit: int) -> str:
 def _prepare(ns: argparse.Namespace) -> list[NormalizedRequest]:
     """Read and strictly validate all finite CLI input before bootstrap."""
     if ns.command == "exec":
-        body = decode_json_document(ns.request)
+        text = ns.request if ns.request is not None else "{}"
+        if ns.request_file is not None:
+            try:
+                text = _read_bounded_utf8(ns.request_file, MAX_REQUEST_BYTES).removeprefix("\ufeff")
+            except ValueError as exc:
+                raise RequestError(str(exc)) from exc
+        body = decode_json_document(text)
         if "action" in body:
             raise RequestError("duplicate action representations: command argument and request body")
         body["action"] = ns.action
@@ -559,11 +583,36 @@ def _prepare(ns: argparse.Namespace) -> list[NormalizedRequest]:
 def _run_shell(dispatcher: Any) -> int:
     """Execute strict JSON-line requests incrementally in one stateful process."""
     worst = 0
+    last: tuple[str, int] | None = None
     for line in sys.stdin:
         if not line.strip():
             continue
-        result, code = _request(line, dispatcher, shared=True)
-        worst = max(worst, _emit(result, code, flush=True))
+        try:
+            request = normalize_request(line)
+            if request.kwargs.get("expected_generation") == "@last":
+                if request.action != "workflow" or last is None:
+                    raise RequestError("@last requires a workflow state from this shell; run workflow status first")
+                workflow_id, generation = last
+                if request.kwargs.get("workflow_id", workflow_id) != workflow_id:
+                    raise RequestError("workflow_id differs from @last; run workflow status for that workflow")
+                request.kwargs.update(workflow_id=workflow_id, expected_generation=generation)
+        except RequestError as exc:
+            error = {"type": "input", "message": error_information(exc)["message"]}
+            worst = max(worst, _emit({"ok": False, "error": error}, EXIT_INPUT, flush=True))
+            continue
+        response, code = _request(request, dispatcher, shared=True)
+        emitted = _emit(response, code, flush=True)
+        worst = max(worst, emitted)
+        # Only remember state the caller actually saw. Never consult live state on a write.
+        if emitted == 0 and request.action == "workflow":
+            result = response["result"]
+            state = result.get("state") if isinstance(result, dict) else None
+            last = None
+            if isinstance(state, dict):
+                workflow_id, generation = state.get("workflow_id"), state.get("generation")
+                if (isinstance(workflow_id, str) and workflow_id.strip()
+                        and type(generation) is int and generation >= 0):
+                    last = (workflow_id, generation)
     return worst
 
 
@@ -575,6 +624,15 @@ def main(argv: list[str] | None = None) -> int:
     except RequestError as exc:
         _emit({"ok": False, "error": {"type": "input", "message": error_information(exc)["message"]}})
         return EXIT_INPUT
+    if ns.command == "approvals":
+        import sqlite3
+
+        from odibi_anchor.human_input import HumanInputError, pending_approvals
+
+        try:
+            return _emit({"ok": True, "result": pending_approvals()})
+        except (OSError, sqlite3.Error, HumanInputError) as exc:
+            return _emit({"ok": False, "error": error_information(exc)}, EXIT_ACTION)
     if ns.command in {"artifacts", "readiness", "artifact-schema"}:
         try:
             from odibi_anchor.artifacts import inspect_artifact_contracts, inspect_artifacts, inspect_readiness

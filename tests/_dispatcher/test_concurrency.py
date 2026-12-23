@@ -15,10 +15,9 @@ from odibi_anchor._dispatcher._project import (
     resolve_route_binding,
 )
 from odibi_anchor.codebase._memory_lifecycle import (
-    _V3_DDL,
+    _V2_DDL,
     DOMAIN,
     V2_SCHEMA_SHA256,
-    initialize_schema,
     rollback_recovery_schema,
     selection_recovery_migration_status,
 )
@@ -206,14 +205,12 @@ def test_legacy_selection_rollback_does_not_migrate_as_a_side_effect(tmp_path: P
             "CREATE TABLE memories (id TEXT PRIMARY KEY, project TEXT);"
             "CREATE TABLE learning_items (item_id TEXT PRIMARY KEY);"
         )
-    initialize_schema(memory_db)
     with sqlite3.connect(memory_db) as connection:
-        for statement in reversed(_V3_DDL):
-            kind, name = statement.split()[1:3]
-            connection.execute(f"DROP {kind} IF EXISTS {name.split('(', 1)[0]}")
+        for statement in _V2_DDL:
+            connection.execute(statement)
         connection.execute(
-            "UPDATE anchor_schema_versions SET version=2,schema_sha256=? WHERE domain=?",
-            (V2_SCHEMA_SHA256, DOMAIN),
+            "INSERT INTO anchor_schema_versions VALUES(?,2,?,'now')",
+            (DOMAIN, V2_SCHEMA_SHA256),
         )
     before = memory_db.read_bytes()
 
@@ -222,7 +219,7 @@ def test_legacy_selection_rollback_does_not_migrate_as_a_side_effect(tmp_path: P
         rollback_recovery_schema(memory_db)
 
     assert status["schema_status"] == "legacy_v2"
-    assert status["planned_action"] == "migrate_v2_to_v3"
+    assert status["planned_action"] == "migrate_v2_to_v4"
     assert memory_db.read_bytes() == before
 
 

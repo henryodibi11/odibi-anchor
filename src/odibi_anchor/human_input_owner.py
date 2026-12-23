@@ -8,7 +8,7 @@ from odibi_anchor.human_input import (
     HumanInputConfigurationError,
     HumanInputTransport,
 )
-from odibi_anchor.human_input_slack import slack_environment_source, slack_environment_variables
+from odibi_anchor.human_input_slack import approval_environment, slack_environment_source, slack_environment_variables
 
 _DATABRICKS_IN_SESSION_PROVIDER = "databricks_in_session"
 _CHAT_IN_SESSION_PROVIDER = "chat_in_session"
@@ -34,12 +34,13 @@ def databricks_in_session_preparation_available(*, provider: str | None = None) 
         raise HumanInputConfigurationError(_PROVIDER_ERROR)
     if provider == _CHAT_IN_SESSION_PROVIDER:
         return False
+    env = approval_environment()
     return (
         not _is_windows()
         and bool(os.environ.get("DATABRICKS_RUNTIME_VERSION"))
         and (
             provider == _DATABRICKS_IN_SESSION_PROVIDER
-            or not any(os.environ.get(name) for name in slack_environment_variables())
+            or not any(env.get(name) for name in slack_environment_variables(env))
         )
     )
 
@@ -86,8 +87,9 @@ def select_owner_approval_provider(
             expected_owner_id=transport.owner_user_id,
             assurance="lower_assurance_single_user_databricks_in_session_assertion",
         )
-    slack_variables = slack_environment_variables()
-    configured = tuple(bool(os.environ.get(name)) for name in slack_variables)
+    env = approval_environment()
+    slack_variables = slack_environment_variables(env)
+    configured = tuple(bool(env.get(name)) for name in slack_variables)
     if any(configured):
         if not all(configured):
             missing = [

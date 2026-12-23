@@ -79,7 +79,7 @@ def run_pre_dispatch_enforcement(
         )
     if recovering_prior_task and action == "learning":
         command = str(args[0]).lower().strip() if args else "list"
-        if command not in {"capture", "assess", "list", "show", "insights", "safe_stop"}:
+        if command not in {"capture", "assess", "close", "list", "show", "insights", "safe_stop"}:
             raise RuntimeError(
                 "BLOCKED: this learning mutation is unavailable during debt recovery."
             )
@@ -93,7 +93,7 @@ def run_pre_dispatch_enforcement(
     # their selected/applied memories already belong to the accepted task.
     if (
         action == "learning"
-        and (str(args[0]).lower().strip() if args else "list") == "assess"
+        and (str(args[0]).lower().strip() if args else "list") in {"assess", "close"}
         and owner_task is not None
     ):
         from odibi_anchor._dispatcher._boot import _ENV
@@ -105,14 +105,16 @@ def run_pre_dispatch_enforcement(
         pending = pending_task_selections(
             _ENV["memory_db"], task_window_id=owner_task,
         )
-        if pending:
+        closing = str(args[0]).lower().strip() == "close"
+        if pending and not (closing and kwargs.get("not_consulted") is True):
             memory_ids = [item["memory_id"] for item in pending]
             raise RuntimeError(
                 "BLOCKED: selected task memories require an explicit disposition before "
                 f"learning assessment: {memory_ids}. Use anchor('memory', 'disposition', "
-                "memory_id='...', disposition='applied|irrelevant|suspect|superseded', "
+                "memory_id='...', disposition='applied|irrelevant|not_consulted|suspect|superseded', "
                 "reason={...}). When every pending selection is irrelevant, use one call with "
                 "all_pending=True, disposition='irrelevant', reason={...}; never loop those calls."
+                " For close, pass not_consulted=True only when no pending selection was consulted."
             )
         unevaluated = unevaluated_task_applications(
             _ENV["memory_db"], task_window_id=owner_task,
@@ -461,7 +463,7 @@ def run_pre_dispatch_enforcement(
     recovery_closure = bool(
         active_obligation
         and (
-            (action == "learning" and learning_selector in {"capture", "assess"})
+            (action == "learning" and learning_selector in {"capture", "assess", "close"})
             or recovery_memory_action
         )
     )

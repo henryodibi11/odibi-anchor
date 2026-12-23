@@ -994,7 +994,7 @@ def anchor_workflow(
             "databricks_in_session") to check for a recorded decision without opening a remote request.
         in_session_approval: host-assigned owner only, with provider and the exact verified reply.
         wait_seconds: request_delivery_approval and revoke_delivery only: how long to wait for a
-            Slack reply before returning status "pending", 0 to 120 (default 45).
+            Slack reply before returning status "pending", 0 to 120 (default 0).
         offset: list only: nonnegative page offset, default 0. Follow next_offset until null.
         limit: list only: 1 to 200 workflows per page, default 100. Lists exact project, roots
             and trust-domain history including closed producers; grants no task authority.
@@ -1066,7 +1066,9 @@ def anchor_task(
 
 @mcp.tool()
 def anchor_learning(
-    command: Literal["capture", "assess"],
+    command: Literal["capture", "assess", "close"],
+    lesson: str | _Unset = None,
+    not_consulted: bool | _Unset = None,
     observation_type: Literal[
         "blocker", "evidence_gap", "friction", "near_miss", "reusable_practice",
     ] | _Unset = None,
@@ -1086,13 +1088,15 @@ def anchor_learning(
     actor_kind: Literal["agent", "human"] | _Unset = None,
     actor_ref: str | _Unset = None,
 ) -> str:
-    """Run anchor("learning", "capture"|"assess", ...) with typed arguments.
+    """Run anchor("learning", "capture"|"assess"|"close", ...) with typed arguments.
 
     Same behavior as anchor_execute("learning", ...); see anchor_help(action="learning").
     Other learning subcommands use anchor_execute("learning", ...).
 
     Args:
-        command: capture (record one observation) or assess (close the task's learning).
+        command: capture, assess, or close (gate if required, optionally capture and assess).
+        lesson: close only: reusable practice in plain prose, linked to current session and task.
+        not_consulted: close only: true confirms every pending selection was not consulted.
         observation_type: capture only (required).
         summary: capture only (required): plain prose, at most 1000 characters.
         signal_key: capture only (required): stable lowercase key [a-z0-9._:-].
@@ -1105,11 +1109,11 @@ def anchor_learning(
         provenance: capture only.
         evidence: capture only (required): nonempty list of {reference_type, reference}.
         retry_latest: capture or assess: retry against the latest closed obligation.
-        outcome: assess only (required).
-        observation_ids: assess only: the lrn_ IDs from capture, only with observations_recorded.
-        notes: assess only: at most 500 characters.
-        actor_kind: assess only (default agent).
-        actor_ref: assess only.
+        outcome: assess or close (required unless lesson supplied).
+        observation_ids: assess or close: the lrn_ IDs from capture, only with observations_recorded.
+        notes: assess or close: at most 500 characters.
+        actor_kind: assess or close (default agent).
+        actor_ref: assess or close.
     """
     return _forward("learning", command, {k: v for k, v in locals().items() if k != "command"})
 
@@ -1119,7 +1123,7 @@ def anchor_memory(
     command: Literal["disposition", "evaluate"],
     selection_id: str | _Unset = None,
     memory_id: str | _Unset = None,
-    disposition: Literal["applied", "irrelevant", "suspect", "superseded"] | _Unset = None,
+    disposition: Literal["applied", "irrelevant", "not_consulted", "suspect", "superseded"] | _Unset = None,
     reason: dict[str, Any] | _Unset = None,
     replacement_memory_id: str | _Unset = None,
     action: str | _Unset = None,
@@ -1143,7 +1147,7 @@ def anchor_memory(
         replacement_memory_id: disposition superseded only: the memory that replaces it.
         action: disposition applied only: what you used the memory for.
         context: disposition applied only: optional object with details.
-        all_pending: disposition irrelevant only: true to judge every pending selection.
+        all_pending: irrelevant or not_consulted only: true to dispose every pending selection.
         application_id: evaluate: the application to judge (or use memory_id).
         outcome: evaluate only (required): whether applying the memory helped.
         evidence: evaluate only (required): what shows it, as a nonempty object.

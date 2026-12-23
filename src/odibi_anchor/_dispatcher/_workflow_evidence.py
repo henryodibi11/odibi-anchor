@@ -366,7 +366,8 @@ def collect_candidate(path: str | Path, *, session_state: Any,
             shown = ", ".join(extra[:10]) + (f" and {len(extra) - 10} more" if len(extra) > 10 else "")
             raise WorkflowError(
                 "out_of_scope",
-                f"observed source changes exceed the accepted plan: {shown} not in source_paths",
+                f"observed source changes exceed the accepted plan: {shown} not in source_paths; "
+                "preserve the work separately and restore scope, or replan at high risk for owner approval",
             )
         root = Path(session_state.target_root).resolve()
         for name in scope.changed_paths:
@@ -902,6 +903,7 @@ def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
     criteria = {criterion["id"]: criterion for criterion in state["plan"]["criteria"]}
     measurements = state.get("measurements", {})
     environments = {}
+    stale = []
     for check in measurements.values():
         strategy = criteria[check["criterion_id"]].get("baseline")
         if strategy and (check.get("baseline", {}).get("strategy") != strategy
@@ -912,7 +914,18 @@ def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
             if name not in environments:
                 environments[name] = digest(runtime_environment(name))
             if check.get("environment_sha256") != environments[name]:
-                raise WorkflowError("stale_evidence", "qualification environment differs from retained measurement")
+                stale.append(check["criterion_id"])
+    if stale:
+        from odibi_anchor._recovery import attach_recovery, dispatcher_operation
+
+        raise attach_recovery(WorkflowError(
+            "stale_evidence", "qualification environment differs from retained measurement for " + ", ".join(stale)
+            + ". From an open task bound to this workflow, rerun test with workflow_criterion for each stale "
+              "criterion, then refresh workflow status and qualify. The unchanged candidate keeps its review.",
+        ), error_code="workflow_stale_measurements", context={"workflow_id": workflow_id, "criteria": stale},
+            next_operations=[dispatcher_operation("test", kwargs={"workflow_criterion": key},
+                                                  reason="measure again in the current environment",
+                                                  retry_safety="not_idempotent") for key in stale])
     # A review criterion is satisfied by the recorded workflow review itself.
     checks = [check for key, check in measurements.items() if criteria[key]["method"] != "review"]
     checks += [{"plan_sha256": review["plan_sha256"], "candidate_sha256": review["candidate_sha256"],

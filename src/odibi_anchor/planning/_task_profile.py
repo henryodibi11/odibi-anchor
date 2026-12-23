@@ -221,6 +221,7 @@ def normalize_task_profile(
         "public-contract-change": ("public contract", "breaking api"),
         "destructive": ("destructive", "overwrite", "drop table"),
         "irreversible": ("irreversible",),
+        "shared-data": ("shared data", "shared-data", "production data"),
         "material-migration": ("material migration",),
         "rollback-design": ("rollback design", "rollback plan required"),
     }
@@ -247,6 +248,9 @@ def normalize_task_profile(
         "cross-system", "schema-change", "public-contract-change", "destructive",
         "irreversible", "material-migration", "rollback-design",
     }
+    if resolved[1] != "read_only" and normalized_traits & {"destructive", "irreversible", "shared-data"}:
+        resolved[2] = "high"
+        notes.append("destructive, irreversible or shared-data work requires high-risk plan approval")
     if rigor is None and normalized_traits & material_traits:
         resolved[3] = "full"
         notes.append("material uncertainty or high-risk trait selects full rigor")

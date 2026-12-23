@@ -95,7 +95,9 @@ def _schema_versions(database: Path) -> list[dict[str, Any]]:
         authority = supported.get(item["domain"])
         legacy_authority = _LEGACY_V0110_SCHEMAS.get(item["domain"])
         observed = (item["version"], item["schema_sha256"])
-        if authority is None or observed != legacy_authority or authority[0] != observed[0]:
+        # The legacy DB is backup-only. Anchor v4 still recognizes the exact v3 lifecycle layout.
+        known_predecessor = item["domain"] == "memory_lifecycle" and authority and authority[0] == 4
+        if authority is None or observed != legacy_authority or (authority[0] != observed[0] and not known_predecessor):
             raise RuntimeError("legacy database has a newer or incompatible schema")
     return versions
 
