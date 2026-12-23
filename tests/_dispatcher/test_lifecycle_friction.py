@@ -438,9 +438,10 @@ def test_replayed_measurement_must_match_the_workflow_record(lifecycle):
 
 def _review_candidate(anchor, workflow_id):
     anchor("new_session", name="independent_review", inline=True)
-    anchor("task", "Review module change", goal="Check candidate", mode="review", risk="medium",
-           trust_domain="personal", workflow_id=workflow_id, acceptance_criteria=["Inspect module values"])
+    task = anchor("task", "Review module change", goal="Check candidate", mode="review", risk="medium",
+                  trust_domain="personal", workflow_id=workflow_id, acceptance_criteria=["Inspect module values"])
     anchor("skill_loaded", "code-comprehension")
+    return task["task_window_id"]
 
 
 def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
@@ -449,8 +450,20 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     anchor = lifecycle.anchor
     state = _implemented(lifecycle)
     window = state["candidate"]["producer"]
-    lifecycle.host.issue(role="coordinator", principal="replacement-agent")
-    advance(anchor, "implemented")
+    lifecycle.host.revoke()
+    receipt = {"call_id": "capture", "parent": "coordinator", "child": "replacement-agent",
+               "project_id": "alpha", "task_window_id": window, "action": "workflow", "command": "implemented",
+               "kind": "production", "kwargs": {"expected_generation": state["generation"], "request_id": "capture"}}
+    for bad in ({"project_id": "beta"}, {"task_window_id": "another"}, {"kind": "review"},
+                {"child": "coordinator"}, {"command": "approve"}):
+        with pytest.raises(ValueError):
+            lifecycle.host.dispatch_child(call_id="capture", consume={"capture": receipt | bad}.pop)
+        assert lifecycle.host.current() is None
+    production = {**receipt, "children": ["replacement-agent", "second-writer"]}
+    captured = lifecycle.host.dispatch_child(call_id="capture", consume={"capture": production}.pop)["state"]
+    assert captured["candidate_assignment"]["assurance"] == "same_account_child_session"
+    assert "second-writer" in captured["producer_principals"]
+    assert lifecycle.host.current() is None
 
     def resume():
         client = lifecycle.restart()
@@ -479,19 +492,28 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     assert not pending["done"]
     anchor, _, _, host = init_host(root=str(lifecycle.target), project="alpha", output_format="dict")
     anchor("orient")
-    _review_candidate(anchor, workflow_id)
+    review_window = _review_candidate(anchor, workflow_id)
     host.issue(role="reviewer", principal="producer-agent")
     with pytest.raises(RuntimeError, match="separate read-only reviewer"):
         advance(anchor, "review", findings=[])
     host.issue(role="reviewer", principal="replacement-agent")
     with pytest.raises(RuntimeError, match="separate read-only reviewer"):
         advance(anchor, "review", findings=[])
+    host.issue(role="reviewer", principal="second-writer")
+    with pytest.raises(RuntimeError, match="separate read-only reviewer"):
+        advance(anchor, "review", findings=[])
     host.issue(role="reviewer", principal="review-agent")
     host.revoke()
     with pytest.raises(RuntimeError, match="host-assigned reviewer"):
         advance(anchor, "review", findings=[])
-    host.issue(role="reviewer", principal="review-agent")
-    advance(anchor, "review", findings=[])
+    ledger = {"review": {**receipt, "call_id": "review", "child": "review-agent", "kind": "review",
+                         "task_window_id": review_window, "command": "review", "kwargs": {
+                             "expected_generation": pending["generation"], "request_id": "review", "findings": []}}}
+    from odibi_anchor.codebase._workflow import digest
+    expected = digest(ledger["review"])
+    reviewed = host.dispatch_child(call_id="review", consume=ledger.pop)["state"]["review_result"]
+    assert reviewed["assurance"] == "same_account_child_session" and reviewed["receipt_sha256"] == expected
+    assert not ledger and host.current() is None
     assert advance(anchor, "qualify")["progress"] == "qualified"
     ready = anchor("workflow", "check_claim", workflow_id=workflow_id)
     assert ready["done"] and ready["pending"] == ["owner_approval"]

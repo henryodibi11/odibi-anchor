@@ -376,6 +376,7 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
                       measurements={}, review_result=None)
         result["artifact_baseline"] = payload.get("artifact_baseline")
         result["artifact_adoption"] = payload.get("artifact_adoption")
+        result.pop("candidate_assignment", None)
         return result
     if operation == "resume":
         if state["status"] != "blocked":
@@ -399,9 +400,13 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
         for key in ("kind", "identity", "producer"):
             _text(candidate.get(key), f"candidate.{key}")
         # A replacement candidate can retain work from every earlier producer.
-        if "producer_principal" in payload:
-            principal = _text(payload["producer_principal"], "producer_principal")
-            result["producer_principals"] = sorted({*state.get("producer_principals", ()), principal})
+        result.pop("candidate_assignment", None)
+        if "producer_principal" in payload or "producer_assignment" in payload:
+            principal = _text(payload.get("producer_principal"), "producer_principal")
+            contributors = payload.get("producer_assignment", {}).get("contributors", ())
+            result["producer_principals"] = sorted({*state.get("producer_principals", ()), principal, *contributors})
+            if "producer_assignment" in payload:
+                result["candidate_assignment"] = {**payload["producer_assignment"], "principal": principal}
         if state["candidate"] is not None:
             # The event chain keeps every prior byte; this names what a new candidate invalidated.
             result.setdefault("superseded_candidates", []).append({

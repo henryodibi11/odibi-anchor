@@ -2695,5 +2695,6 @@ def init(
 
     sink = _host_sink.get()
     if sink is not None:
+        host._dispatch = anchor
         sink.append(host)
     return anchor, ROOT, MANIFEST

@@ -6,6 +6,7 @@ tool surface. This does not isolate arbitrary Python running as the same OS user
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -25,6 +26,13 @@ class Assignment:
     role: str
     scope_sha256: str
     assignment_id: str
+    receipt_sha256: str | None = None
+    contributors: tuple[str, ...] = ()
+
+    def provenance(self) -> dict[str, str]:
+        return {"assignment_id": self.assignment_id,
+                "assurance": "same_account_child_session" if self.receipt_sha256 else "trusted_embedding",
+                **({"receipt_sha256": self.receipt_sha256} if self.receipt_sha256 else {})}
 
 
 class HostSession:
@@ -33,6 +41,54 @@ class HostSession:
     def __init__(self, state: Any):
         self._state = state
         self._assignment: Assignment | None = None
+        self._child: ContextVar[Assignment | None] = ContextVar("anchor_child", default=None)
+
+    @property
+    def task_window_id(self):
+        return self._state.task_window_id
+
+    def dispatch_child(self, *, consume, call_id: str):
+        """Host process only. The host consumes a verified, single-use ledger event.
+
+        The verifier, not a tool request, supplies both the child identity and the
+        exact invocation. No grant escapes to the next call on a shared dispatcher.
+        """
+        state = self._state
+        if (self.current() or state.routing_stale or state.terminal_status or not state.active_task_profile
+                or not state.active_project or not state.trust_domain or not state.task_window_id):
+            raise ValueError("child dispatch requires an unassigned open project task")
+        if not isinstance(call_id, str) or not call_id.strip():
+            raise ValueError("host call ID required")
+        bound = scope(state)
+        event = consume(call_id)
+        if (not isinstance(event, dict) or event.get("call_id") != call_id
+                or event.get("project_id") != state.active_project
+                or event.get("task_window_id") != state.task_window_id or scope(state) != bound):
+            raise ValueError("missing or foreign child receipt")
+        child, parent = event.get("child"), event.get("parent")
+        if child == parent or not all(isinstance(v, str) and 0 < len(v) <= 128 and v.strip() == v
+                                      for v in (child, parent)):
+            raise ValueError("distinct host parent and child required")
+        action, command = event.get("action"), event.get("command")
+        role = {("workflow", "implemented"): "producer",
+                ("workflow", "review"): "reviewer", ("work_item", "review"): "reviewer",
+                ("work_item", "review_batch"): "reviewer"}.get((action, command))
+        if not role or event.get("kind") != ("review" if role == "reviewer" else "production"):
+            raise ValueError("child receipt does not authorize this operation")
+        children = event.get("children", [child])
+        if (not isinstance(children, list) or children[:1] != [child] or parent in children
+                or (role == "reviewer" and len(children) != 1)
+                or not all(isinstance(v, str) and 0 < len(v) <= 128 and v.strip() == v for v in children)):
+            raise ValueError("invalid child identities")
+        kwargs = event.get("kwargs")
+        if not isinstance(kwargs, dict) or any(k.startswith("_") or k in {"assignment", "command", "action"}
+                                               for k in kwargs):
+            raise ValueError("invalid child invocation")
+        token = self._child.set(Assignment(child, role, bound, uuid4().hex, digest(event), tuple(children)))
+        try:
+            return self._dispatch(action, command, **kwargs)
+        finally:
+            self._child.reset(token)
 
     def issue(self, *, principal: str, role: str) -> Assignment:
         if not isinstance(principal, str) or not principal.strip() or len(principal) > 128:
@@ -51,6 +107,9 @@ class HostSession:
         self._assignment = None
 
     def current(self) -> Assignment | None:
+        child = self._child.get()
+        if child:
+            return child if not self._state.routing_stale and child.scope_sha256 == scope(self._state) else None
         grant = self._assignment
         if grant and (self._state.routing_stale or grant.scope_sha256 != scope(self._state)):
             self.revoke()

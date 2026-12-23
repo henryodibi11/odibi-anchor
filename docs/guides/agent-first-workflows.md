@@ -74,6 +74,10 @@ A separate host-assigned reviewer accepts a read-only review task for the workfl
 
 The trusted Python host calls `bootstrap.init_host` instead of `init` and retains its fourth result. After authenticating the principal and checking the accepted task, it calls `host.issue(principal=..., role=...)`. Pass only the dispatcher to the agent. Call `host.revoke()` when the assignment ends. Roles are process-local, scoped to the current route, session and task, and do not survive reconnects. Plain CLI and standalone MCP calls have no privileged assignment. A host must protect the issuer and state: this API does not isolate arbitrary Python running as the same operating-system user. Provision projects through host registration before agent startup.
 
+For shared MCP, start `mcp_server.serve(host_adapter=adapter)` in the host process. The adapter receives `(dispatcher, host, route)` and returns the wrapped dispatcher. Never leave a reviewer assignment on a shared connection. For a verified child operation, call `host.dispatch_child(call_id=..., consume=...)`. The host callback must atomically consume the exact pending operation from its protected ledger, after checking the child launch, parent, route, task, and result against the invocation. Never use tool arguments as the receipt store.
+
+The receipt contains `project_id`, `task_window_id`, `parent`, `child`, `call_id`, `kind`, `action`, `command` and `kwargs`. For `production`, include all contributing child IDs in `children` with `child` first. For `review`, relay one reviewer's exact findings on the current subject. Anchor records `same_account_child_session` and the receipt digest, excludes known producers from review, and discards the assignment even if the operation fails. This proves what the host observed, not isolation between OS accounts.
+
 ## Criteria
 
 A workflow criterion names how it is measured:

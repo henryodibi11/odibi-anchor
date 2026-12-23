@@ -61,6 +61,7 @@ mcp = FastMCP("odibi-anchor")
 _CW = None
 _ROOT = None
 _ROUTE_BINDING = None
+_HOST_ADAPTER = None
 _GATEWAY_LOCK = threading.RLock()
 
 _TELEMETRY_STAGES = (
@@ -186,7 +187,7 @@ def _initialize_dispatcher(*, reset: bool) -> Any:
     _ROOT = None
     _table_cache.clear()
 
-    from odibi_anchor.bootstrap import init
+    from odibi_anchor.bootstrap import init, init_host
 
     project_root = os.environ.get("ANCHOR_PROJECT_ROOT")
     boot_environment = resolve_boot_environment()
@@ -217,10 +218,11 @@ def _initialize_dispatcher(*, reset: bool) -> Any:
         os.environ.update(validated_environment)
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            candidate_cw, candidate_root, _ = init(
-                route_binding=_ROUTE_BINDING,
-                output_format="dict",
-            )
+            if _HOST_ADAPTER is None:
+                candidate_cw, candidate_root, _ = init(route_binding=_ROUTE_BINDING, output_format="dict")
+            else:
+                dispatcher, candidate_root, _, host = init_host(route_binding=_ROUTE_BINDING, output_format="dict")
+                candidate_cw = _HOST_ADAPTER(dispatcher, host, _ROUTE_BINDING)
         if installed_bootstrap is not None:
             runtime = candidate_cw("status", output_format="dict")["runtime"]
             from odibi_anchor._dispatcher._boot import _ENV as effective_environment
@@ -1149,7 +1151,12 @@ def anchor_memory(
 
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
-if __name__ == "__main__":
+def serve(*, host_adapter=None):
+    """Start stdio. Only the embedding process can install a trusted dispatcher adapter."""
+    global _HOST_ADAPTER
+    if _CW is not None:
+        raise RuntimeError("configure the host before starting the dispatcher")
+    _HOST_ADAPTER = host_adapter
     # Boot the anchor dispatcher EAGERLY, before the stdio transport starts, and warm
     # the heavy lazy imports the data tools pull in (pandas + the table_profiler
     # tool modules). Doing these the first time INSIDE a tool handler — while
@@ -1168,3 +1175,7 @@ if __name__ == "__main__":
         except Exception:
             pass
     mcp.run()
+
+
+if __name__ == "__main__":
+    serve()

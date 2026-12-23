@@ -1095,7 +1095,7 @@ def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any]
         "subject_type": "plan",
         "subject": subject,
         "reviewer_authentication": "host_assignment" if assignment else "none",
-        **({"assignment_id": assignment.assignment_id} if assignment else {}),
+        **(assignment.provenance() if assignment else {}),
         "recorded_at": _now(),
     }
 

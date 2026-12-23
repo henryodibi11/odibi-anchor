@@ -231,6 +231,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                                "authority_ref": "accepted_task:" + session_state.task_window_id}
                     if assignment:
                         payload["producer_principal"] = assignment.principal
+                        payload["producer_assignment"] = assignment.provenance()
                     if approval is not None:
                         payload["work_item_plan_approval"] = approval
                 elif command == "check_artifact":
@@ -271,6 +272,9 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                     payload = {"candidate": candidate}
                     if assignment:
                         payload["producer_principal"] = assignment.principal
+                        payload["producer_assignment"] = assignment.provenance()
+                        if assignment.contributors:
+                            payload["producer_assignment"]["contributors"] = list(assignment.contributors)
                 elif command == "review":
                     operation = "record_review"
                     payload = collect_review(path, session_state=session_state, workflow_id=workflow_id, findings=findings)
@@ -281,7 +285,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                             or assignment.principal == state["admission"].get("producer_principal")):
                         raise WorkflowError("review_required", "use a separate read-only reviewer for this candidate")
                     payload.update(reviewer_authentication="host_assignment", reviewer_principal=assignment.principal,
-                                   assignment_id=assignment.assignment_id)
+                                   **assignment.provenance())
                     payload["subject"]["reviewer_authentication"] = "host_assignment"
                 elif command == "verify_delivery":
                     payload = observe_destination(path, session_state=session_state, workflow_id=workflow_id)
