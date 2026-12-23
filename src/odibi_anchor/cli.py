@@ -709,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
             "type": "input", "message": "--portfolio, --host-id and --project-id are used together",
         }}, EXIT_INPUT)
     try:
-        dispatcher = _boot(ns.root, route if all(route) else None)
+        dispatcher = _boot(ns.root, route) if all(route) else _boot(ns.root)
     except Exception as exc:
         _emit({"ok": False, "error": {"category": "bootstrap", **error_information(exc)}})
         return EXIT_BOOTSTRAP
