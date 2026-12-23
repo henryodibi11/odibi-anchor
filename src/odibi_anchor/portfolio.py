@@ -484,6 +484,11 @@ def validate_portfolio(portfolio: Any, *, host_id: str | None = None) -> dict[st
 
 def load_portfolio(path: str | os.PathLike[str]) -> dict[str, Any]:
     """Load and structurally validate one explicit PortfolioV1 TOML file."""
+    return load_portfolio_document(path)["portfolio"]
+
+
+def load_portfolio_document(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Digest exactly the bytes parsed, even if another setup process updates the file."""
     config = _config_path(path, must_exist=True)
     if config.stat().st_size > _MAX_BYTES:
         raise ValueError("config file exceeds the 1 MiB limit")
@@ -493,14 +498,7 @@ def load_portfolio(path: str | os.PathLike[str]) -> dict[str, Any]:
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"invalid PortfolioV1 TOML: {exc}") from exc
     _structural(portfolio)
-    return portfolio
-
-
-def load_portfolio_document(path: str | os.PathLike[str]) -> dict[str, Any]:
-    """Load a portfolio with its explicit path and content digest."""
-    config = _config_path(path, must_exist=True)
-    portfolio = load_portfolio(config)
-    return {"path": str(config), "sha256": _digest(config.read_bytes()), "portfolio": portfolio}
+    return {"path": str(config), "sha256": _digest(data), "portfolio": portfolio}
 
 
 def _quote(value: str) -> str:

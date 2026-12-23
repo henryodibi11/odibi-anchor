@@ -840,14 +840,12 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'open finding fails it. "environment" (pytest and command) names this host\'s portfolio '
         'projects.<id>.test_environments.<host>.<name>; without it the project test_python or '
         'Anchor\'s interpreter runs. With only artifact_sha256 file evidence, digests must cover '
-        'every artifact path. Optional plan rigor (direct, compact, full): full requires an '
-        'independent review at qualify, like high risk; replan cannot lower or remove it.',
+        'every artifact path. Optional plan rigor (direct, compact, full): replan cannot lower or remove it.',
         'Producer order: edit, touched, preflight, test, review, commit, workflow `implemented`, '
-        'measure each criterion, workflow `review`, gate, learning assess, then `qualify`. A gate '
+        'measure each criterion, gate, learning assess, then hand off for workflow `review` and `qualify`. A gate '
         'before `implemented` (the gate response warns) leaves the task unable to produce a '
         'candidate; recover by replanning and binding a fresh producer. '
-        'High risk: after measuring, close the producer with gate and learning first, then accept '
-        'the separate read-only review task, record the workflow `review`, and `qualify`.',
+        'Check launch_requirements before editing. Plan readiness does not verify host capabilities.',
         'Workflow `review` findings: an explicit array of objects {"summary": "<nonempty text>", '
         '"status": "open" | "resolved"}; [] records no findings. Any open finding fails the review, '
         'even if labelled minor. Nonblocking minor findings apply only to approving work-item reviews.',
@@ -860,11 +858,11 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'unchanged), edit, touched, preflight, test, review, then `implemented`: it replaces the '
         'closed producer\'s candidate, drops its measurements and review (listed in '
         'superseded_candidates) and still measures scope from plan admission. Remeasure each '
-        'criterion, record a new workflow `review`, close this producer, then `qualify`. A plan '
+        'criterion, close this producer, obtain a new independent workflow `review`, then `qualify`. A plan '
         'change still needs replan. While the old producer is open, rebind it instead.',
         '`implemented` freezes the observed candidate; qualify requires exact measured criteria, '
-        'workflow review and producer gate/learning closure. High risk requires a separate '
-        'accepted read-only review task; reviewer_authentication=none, not authenticated independence.',
+        'workflow review and producer gate/learning closure. Every risk level requires a separate '
+        'accepted read-only review task with a host-assigned independent reviewer.',
         '`prepare_delivery` grants no authority. request_delivery_approval obtains explicit human '
         'candidate-and-destination approval; verify_delivery independently reads that destination. '
         'Only delivery_verified is complete. No command pushes, merges, publishes or deploys.',

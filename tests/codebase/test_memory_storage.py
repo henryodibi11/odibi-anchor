@@ -80,6 +80,17 @@ def test_only_safe_profile_metadata_is_disclosed(tmp_path: Path) -> None:
     assert secret not in json.dumps(result, sort_keys=True)
 
 
+def test_memory_preview_uses_exact_target_instead_of_caller_directory(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.mkdir()
+    monkeypatch.chdir(tmp_path)
+    for directory in (tmp_path, target):
+        profile = {"memory_db": str(tmp_path / (directory.name + ".db"))}
+        (directory / ".anchor_config.json").write_text(json.dumps({"environment": {"profiles": {"local": profile}}}))
+    result = resolve_memory_storage(environment={"ANCHOR_PROFILE": "local", "ANCHOR_PROJECT_ROOT": str(target)})
+    assert Path(result["path"]) == tmp_path / "target.db"
+
+
 def test_unknown_explicit_profile_fails_closed() -> None:
     config = {"environment": {"profiles": {"local": {"platform": "local"}}}}
     with pytest.raises(ValueError, match=r"Unknown ANCHOR_PROFILE.*local"):

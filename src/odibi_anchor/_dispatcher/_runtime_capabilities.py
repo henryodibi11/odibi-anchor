@@ -10,6 +10,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
+from odibi_anchor.launch_diagnostics import workflow_requirements
+
 
 def _capability(state: str, status: str, source: str, *, value: Any = None, reason: str | None = None):
     result = {"state": state, "status": status, "provenance": {"source": source}}
@@ -146,7 +148,8 @@ def collect_runtime_capabilities(session_state: Any, route_binding: Any | None) 
                    "required_for_fresh_tasks": ["source_capable", "substantive_artifact"],
                    "lightweight_artifacts": "low risk, direct rigor, assurance below T2",
                    "data_only_exception": "unphased_unsupported_collector",
-                   "reviewer_authentication": "none", "concurrent_remote_writers": False},
+                   "reviewer_authentication": "host_assignment", "concurrent_remote_writers": False,
+                   "requirements": workflow_requirements()},
         ),
         "git": git,
         "local_git_repository": local_git,

@@ -14,6 +14,26 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+
+def select_profile(config: Mapping[str, Any], environment: Mapping[str, str]) -> tuple[str | None, dict]:
+    """Keep startup and read-only memory diagnostics on the same profile."""
+    profiles = config.get("environment", {}).get("profiles", {})
+    requested = environment.get("ANCHOR_PROFILE")
+    if requested:
+        if not profiles:
+            raise ValueError("ANCHOR_PROFILE is set but no environment profiles are declared")
+        if requested not in profiles:
+            raise ValueError(f"Unknown ANCHOR_PROFILE {requested!r}; expected one of {sorted(profiles)}")
+        return requested, profiles[requested]
+    for variable, name in (("DATABRICKS_RUNTIME_VERSION", "databricks"), ("CI", "ci")):
+        if environment.get(variable) and name in profiles:
+            return name, profiles[name]
+    for name, candidate in profiles.items():
+        if candidate.get("platform") == "local" and candidate.get("home") and os.path.isdir(candidate["home"]):
+            return name, candidate
+    return None, {}
 
 
 @dataclass(frozen=True)

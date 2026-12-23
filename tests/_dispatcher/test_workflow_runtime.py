@@ -613,6 +613,8 @@ def test_check_plan_lists_every_acceptance_problem_and_stores_nothing(runtime):
     status = anchor("workflow", "status", workflow_id=draft["workflow_id"], output_format="dict")
     assert status["state"] == draft
     assert status["acceptance_check"] == {"ready": True, "problems": []}
+    assert status["launch_requirements"]["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert checked["launch_requirements"] == status["launch_requirements"]
 
 
 def test_replan_retry_acknowledges_receipt_without_reauthorizing_old_task(runtime):

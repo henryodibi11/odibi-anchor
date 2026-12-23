@@ -1126,6 +1126,28 @@ def test_doctor_is_read_only_secret_safe_and_truthful(tmp_path):
     assert (registered["status"], registered["routing"]["status"]) == ("ready", "exact")
 
 
+def test_launch_requirements_do_not_contact_slack_or_create_a_decision_store(tmp_path, monkeypatch):
+    from odibi_anchor.launch_diagnostics import compare_approval_environments
+
+    monkeypatch.setenv("ANCHOR_SLACK_BOT_TOKEN", "ambient-secret")
+    parent = {f"ANCHOR_SLACK_{key}": "private" for key in ("BOT_TOKEN", "CHANNEL_ID", "USER_ID")}
+    parent["ANCHOR_HUMAN_INPUT_STATE_PATH"] = str(tmp_path / "private.sqlite")
+    child = {"ANCHOR_HOME": str(tmp_path), "ANCHOR_IMPLEMENTATION_RECEIPT": "required"}
+    report = doctor(environment=child)["capabilities"]["workflow"]
+    assert report["candidate_capture"] == "fresh_host_receipt_required"
+    assert report["slack"] == "absent"
+    assert report["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert compare_approval_environments(parent, child) == {
+        "same_decision_path": False, "parent_slack": "configured_unverified", "child_slack": "absent",
+    }
+    legacy = {k.replace("ANCHOR_SLACK", "CW_SLACK"): v for k, v in parent.items()}
+    assert compare_approval_environments(parent, legacy)["same_decision_path"]
+    legacy["ANCHOR_SLACK_USER_ID"] = "private"
+    assert compare_approval_environments(parent, legacy)["child_slack"] == "incomplete"
+    assert "private" not in repr(doctor(environment={**child, **parent}))
+    assert not list(tmp_path.iterdir())
+
+
 def test_doctor_counts_open_task_stored_under_the_authority_canonical_root(tmp_path, monkeypatch):
     from odibi_anchor.codebase._task_authority import _canonical_path
 

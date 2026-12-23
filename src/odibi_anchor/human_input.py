@@ -6,7 +6,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -114,11 +114,12 @@ class TemporaryHumanInputTransportError(HumanInputDeliveryError):
         super().__init__(message)
 
 
-def _default_state_path() -> Path:
-    configured = os.environ.get("ANCHOR_HUMAN_INPUT_STATE_PATH")
+def _default_state_path(environment: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if environment is None else environment
+    configured = env.get("ANCHOR_HUMAN_INPUT_STATE_PATH")
     if configured:
         return Path(configured).expanduser()
-    state_home = os.environ.get("XDG_STATE_HOME")
+    state_home = env.get("XDG_STATE_HOME")
     base = Path(state_home).expanduser() if state_home else Path.home() / ".local" / "state"
     return base / "odibi-anchor" / "human-input.sqlite3"
 

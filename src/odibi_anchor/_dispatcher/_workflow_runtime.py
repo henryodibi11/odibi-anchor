@@ -350,6 +350,10 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     state = packet.get("state")
     if isinstance(state, dict) and state.get("progress") == "draft":
         packet["acceptance_check"] = acceptance_check(state["plan"], DESTINATION_KEYS, criterion_problems)
+    if command in {"check_plan", "create", "replan", "accept_plan", "status"}:
+        from odibi_anchor.launch_diagnostics import workflow_requirements
+
+        packet["launch_requirements"] = workflow_requirements()
     packet.pop("packet_sha256", None)
     packet = {**packet, "packet_sha256": digest(packet)}
     return packet if output_format == "dict" else "```json\n" + json.dumps(packet, indent=2) + "\n```"

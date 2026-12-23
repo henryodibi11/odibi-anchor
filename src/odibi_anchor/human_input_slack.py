@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib import error, parse, request
@@ -31,10 +32,11 @@ LEGACY_SLACK_ENVIRONMENT_VARIABLES = (
 )
 
 
-def slack_environment_variables() -> tuple[str, str, str]:
+def slack_environment_variables(environment: Mapping[str, str] | None = None) -> tuple[str, str, str]:
     """Return the single Slack variable set to read; the two sets are never mixed."""
-    if (not any(os.environ.get(name) for name in SLACK_ENVIRONMENT_VARIABLES)
-            and any(os.environ.get(name) for name in LEGACY_SLACK_ENVIRONMENT_VARIABLES)):
+    env = os.environ if environment is None else environment
+    if (not any(env.get(name) for name in SLACK_ENVIRONMENT_VARIABLES)
+            and any(env.get(name) for name in LEGACY_SLACK_ENVIRONMENT_VARIABLES)):
         return LEGACY_SLACK_ENVIRONMENT_VARIABLES
     return SLACK_ENVIRONMENT_VARIABLES
 

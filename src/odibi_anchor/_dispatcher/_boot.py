@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from odibi_anchor._dispatcher._effects import BUILTIN_ACTION_NAMES
-from odibi_anchor._runtime_paths import RuntimePaths, resolve_resource_root, resolve_runtime_paths
+from odibi_anchor._runtime_paths import RuntimePaths, resolve_resource_root, resolve_runtime_paths, select_profile
 
 _INSTALL_ROOT = str(resolve_resource_root())
 
@@ -53,39 +53,7 @@ def _detect_profile(
     4. First "local" profile whose home dir exists on disk
     5. Fallback: empty dict (use defaults)
     """
-    active_environment = _os.environ if environment is None else environment
-    profiles = config.get("environment", {}).get("profiles", {})
-    explicit = active_environment.get("ANCHOR_PROFILE")
-    if not profiles:
-        if explicit:
-            raise ValueError("ANCHOR_PROFILE is set but no environment profiles are declared")
-        return {}
-
-    # 1. Explicit override
-    if explicit:
-        if explicit not in profiles:
-            raise ValueError(
-                f"Unknown ANCHOR_PROFILE {explicit!r}; expected one of {sorted(profiles)}"
-            )
-        return profiles[explicit]
-
-    # 2. Databricks
-    if active_environment.get("DATABRICKS_RUNTIME_VERSION") and "databricks" in profiles:
-        return profiles["databricks"]
-
-    # 3. CI
-    if active_environment.get("CI") and "ci" in profiles:
-        return profiles["ci"]
-
-    # 4. Local — match by home path existence
-    for profile in profiles.values():
-        if profile.get("platform") == "local":
-            home = profile.get("home")
-            if home and _os.path.isdir(home):
-                return profile
-
-    # 5. Fallback
-    return {}
+    return select_profile(config, _os.environ if environment is None else environment)[1]
 
 
 def _resolve_environment(
@@ -99,12 +67,7 @@ def _resolve_environment(
     and runtime_paths.
     """
     active_environment = _os.environ if environment is None else environment
-    profile = _detect_profile(config, active_environment)
-    profiles = config.get("environment", {}).get("profiles", {})
-    profile_name = next(
-        (name for name, candidate in profiles.items() if candidate is profile),
-        None,
-    )
+    profile_name, profile = select_profile(config, active_environment)
     cwd = _os.getcwd()
     runtime_paths = resolve_runtime_paths(
         profile.get("anchor_root"),

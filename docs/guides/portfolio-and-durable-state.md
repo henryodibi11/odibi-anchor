@@ -4,6 +4,29 @@ Anchor's PortfolioV1 is a user-owned routing configuration. It records one work
 authority, named hosts, stable projects, host-specific target roots, and advisory
 personas. It contains no credentials and has no global active-project selector.
 
+## Check a launch before editing
+
+For a new installation, scaffold once, validate, then run `anchor doctor --fresh-compute`
+with the same `--config`, `--host` and `--project`. Follow its next operation rather than
+recreating a portfolio. For an existing installation start with that read-only plan.
+Use `anchor portfolio resolve` to preview the exact target before `portfolio prepare`,
+which can register a project or restore state. Keep the original portfolio and host binding
+together when backing up. Never copy approval records between trust domains.
+
+Run `anchor doctor` in the launch environment. `ready` covers startup and routing only.
+Compare `capabilities.workflow` with `launch_requirements` on `workflow check_plan` in
+the actual client. The fresh-compute report describes the **current process**, not a future host.
+`configured_unverified` means Slack inputs are present, not that the owner or channel was verified.
+An absent Slack configuration does not select an alternate channel during diagnostics.
+
+If the host requires a receipt, confirm a supervisor can supply it before editing. A plain
+client cannot issue one. On a permitted standalone route collect the candidate, measure
+the plan, review changes, gate and assess learning, then hand off for a separate host-assigned
+review. If the reviewer is unavailable, leave qualification pending. Owner approval is separate.
+Never change an enrolled project's launch command just to avoid a host check.
+
+## Create a portfolio
+
 Create an explicit scaffold, complete its reported missing fields, and validate it:
 
 ```bash
