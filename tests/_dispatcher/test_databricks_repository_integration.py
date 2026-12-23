@@ -426,9 +426,11 @@ def test_read_only_and_artifact_operations_do_not_require_source_baseline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from odibi_anchor.bootstrap import init_host
+
     monkeypatch.setenv("ANCHOR_HOME", str(tmp_path))
     provider = NonCopyableDatabricksProvider()
-    anchor, _, _ = init(root=tmp_path, output_format="dict", repository_provider=provider)
+    anchor, _, _, host = init_host(root=tmp_path, output_format="dict", repository_provider=provider)
 
     status = anchor("status", output_format="dict")
     anchor("memory", output_format="dict")
@@ -446,6 +448,7 @@ def test_read_only_and_artifact_operations_do_not_require_source_baseline(
         acceptance_criteria=["The descriptor, layout, activation, and routing are Anchor-owned."],
         output_format="dict",
     )
+    host.issue(role="owner", principal="operator")
     project = anchor(
         "project",
         "create",

@@ -650,6 +650,8 @@ if _checkout is None:
             "odibi-anchor distribution and runtime versions differ; restart Python before bootstrap"
         )
 
+    if globals().get("ANCHOR_CREATE_PROJECT") is True:
+        raise RuntimeError("Agent startup cannot provision projects. Ask the host to register the target first.")
     _project_id = _requested_project_id()
     if _config_path.is_file():
         if _project_id is None:
@@ -662,7 +664,6 @@ if _checkout is None:
             config_path=_config_path,
             project_id=_project_id,
             instruction_root=_instruction_root,
-            create_if_missing=globals().get("ANCHOR_CREATE_PROJECT") is True,
             project_root=globals().get("ANCHOR_PROJECT_ROOT"),
             **({"host_id": _binding["host_id"]} if _binding is not None else {}),
         )

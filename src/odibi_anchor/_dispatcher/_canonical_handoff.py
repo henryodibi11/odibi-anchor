@@ -467,6 +467,33 @@ def canonical_handoff(
     )
 
 
+def latest_handoff(session_state, route_binding, *, memory_db):
+    """A handoff is advice, never restored authority. Report corruption rather than falling back."""
+    from odibi_anchor._dispatcher._artifact_observation import contained_path
+
+    root = Path(route_binding.artifact_root)
+    try:
+        directory = contained_path(root, root / "notebooks" / "handoffs")
+        prefix = session_state.task_window_id + "-"
+        latest = max(directory.glob(prefix + "*.json"), default=None,
+                     key=lambda p: (p.lstat().st_mtime_ns, p.name))
+        if latest is None:
+            return {"status": "absent"}
+        path = contained_path(root, latest)
+        data = path.read_bytes()
+        checksum = hashlib.sha256(data).hexdigest()
+        if path.name != prefix + checksum[:12] + ".json":
+            return {"status": "invalid", "reason": "handoff bytes changed"}
+        packet = json.loads(data)
+        if not isinstance(packet, dict) or packet.get("authority_sha256") != _digest(packet.get("authority")):
+            return {"status": "invalid", "reason": "handoff authority mismatch"}
+        validation = validate_canonical_handoff(packet, session_state, route_binding, memory_db=memory_db)
+        return {**validation, "artifact_path": str(path), "content_sha256": "sha256:" + checksum,
+                "summary": packet.get("summary"), "authority_granted": False}
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"status": "unavailable", "reason": type(exc).__name__}
+
+
 def validate_canonical_handoff(
     packet: Mapping[str, Any], session_state: Any, route_binding: Any,
     *, memory_db: str | None = None,

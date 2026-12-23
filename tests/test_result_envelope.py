@@ -317,6 +317,11 @@ def test_in_process_compact_task_is_budgeted(launched):
 @pytest.fixture
 def planning(launched, monkeypatch, tmp_path):
     """A real planning task with a durable snapshot root and one linked plan item."""
+    from odibi_anchor.bootstrap import init_host
+
+    monkeypatch.setenv("ANCHOR_HOME", str(launched.home))
+    monkeypatch.setenv("ANCHOR_TRUST_DOMAIN", "work")
+    anchor, _, _, host = init_host(project="alpha", root=str(launched.target), output_format="dict")
     import odibi_anchor._dispatcher._boot as boot
 
     durable = tmp_path / "durable"
@@ -324,7 +329,6 @@ def planning(launched, monkeypatch, tmp_path):
     for key, value in {"durable_root": str(durable), "authority_id": "review-receipts",
                        "trust_domain": "work"}.items():
         monkeypatch.setitem(boot._ENV, key, value)
-    anchor = launched.anchor
     anchor("orient")
     anchor("new_session", name="review_receipts")
     anchor("task", "Plan two items.", goal="Record plan reviews.", mode="planning",
@@ -332,12 +336,13 @@ def planning(launched, monkeypatch, tmp_path):
     anchor("spec", "create", "DESIGN", content="# Design\n\n## Success Criteria\n- [ ] Exact reviews\n")
     items = [anchor("work_item", "create", title=f"Item {n}", outcome="Exact receipts", specification="DESIGN",
                     output_format="dict") for n in range(2)]
+    host.issue(role="reviewer", principal="fixture-reviewer")
     return SimpleNamespace(anchor=anchor, items=items, durable=durable)
 
 
 def _review_values(anchor, item, angle, **extra):
     subject = anchor("work_item", "review_subject", item["work_item_id"], output_format="dict")["subject"]
-    return {"angle": angle, "verdict": "changes_requested", "reviewer_ref": f"ses_{angle}",
+    return {"angle": angle, "verdict": "changes_requested", "reviewer_ref": "fixture-reviewer",
             "findings": [{"summary": f"{angle} gap", "status": "open", "severity": "blocking"}],
             "expected_fingerprint": item["fingerprint"], "subject_type": "plan", "expected_subject": subject,
             "write_version": 2, "output_format": "dict", **extra}

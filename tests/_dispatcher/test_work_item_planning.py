@@ -41,9 +41,12 @@ def call(root, *args, **kwargs) -> dict[str, Any]:
 
 
 def review(root, item_id, angle, verdict="approve", findings=None):
+    from odibi_anchor._dispatcher._authority import Assignment
+
     current = call(root, "show", item_id)["fingerprint"]
     return call(
         root, "review", item_id, angle=angle, verdict=verdict, findings=findings or [],
+        _assignment=Assignment(f"task-{angle}", "reviewer", "fixture", "review-session"),
         reviewer_ref=f"task-{angle}", expected_fingerprint=current,
     )
 
@@ -63,6 +66,21 @@ def owner(monkeypatch):
         monkeypatch.setitem(sys.modules, "odibi_anchor.owner_approval", module)
     monkeypatch.setattr(module, "request_owner_approval", fake, raising=False)
     return state
+
+
+def test_unassigned_historical_review_cannot_satisfy_plan_readiness(tmp_path):
+    item = call(tmp_path, "create", title="Check sources", outcome="Reconcile counts")
+    qualified = item["qualified_work_item_id"]
+    assert call(tmp_path, "show", qualified)["work_item_id"] == item["work_item_id"]
+    with pytest.raises(ValueError, match="another project"):
+        call(tmp_path, "show", "other:" + item["work_item_id"])
+    call(tmp_path, "review", qualified, angle="design", verdict="approve", reviewer_ref="legacy",
+         expected_fingerprint=item["fingerprint"])
+    for rigor, count in (("direct", 1), ("compact", 2), ("full", 4)):
+        result = call(tmp_path, "check_plan", qualified, rigor=rigor, readiness_version=1)
+        assert not result["approval_ready"]
+        assert result["required_records"]["approving_review_angles"] == count
+        assert any("found 0" in problem for problem in result["problems"])
 
 
 def test_legacy_file_without_planning_keys_parses_with_same_fingerprint(tmp_path):
@@ -121,7 +139,7 @@ def test_review_is_bound_to_fingerprint_and_goes_stale_after_update(tmp_path):
     entry = recorded["review"]
     assert entry["review_id"].startswith("WIR-") and entry["fingerprint"] == recorded["fingerprint"]
     assert {"review_id", "angle", "verdict", "findings", "reviewer_ref", "fingerprint", "recorded_at"} <= set(entry)
-    assert entry["subject_type"] == "plan" and entry["reviewer_authentication"] == "none"
+    assert entry["subject_type"] == "plan" and entry["reviewer_authentication"] == "host_assignment"
     assert call(tmp_path, "show", item_id)["reviews"][0]["stale"] is False
     call(tmp_path, "update", item_id, scope="changed")
     assert call(tmp_path, "show", item_id)["reviews"][0]["stale"] is True

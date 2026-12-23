@@ -14,8 +14,11 @@ from odibi_anchor.artifacts import inspect_readiness
 
 def wi(root, *args, **kwargs):
     # Bootstrap compatibility tests can replace the imported package modules.
+    from odibi_anchor._dispatcher._authority import Assignment
     from odibi_anchor._dispatcher._work_item import work_item_action
 
+    if args[0] == "review":
+        kwargs.setdefault("_assignment", Assignment(kwargs["reviewer_ref"], "reviewer", "fixture", "review-session"))
     result = work_item_action(root, *args, output_format="dict", **kwargs)
     assert isinstance(result, dict)
     return result
@@ -175,7 +178,7 @@ def test_review_rejects_foreign_stale_spec_dependency_and_implementation_subject
     assert bytes_and_times(tmp_path) == before
     assert wi(root, "show", item_id)["reviews"][0]["stale"]
     assert not wi(root, "check_plan", item_id, spec="DESIGN")["approval_ready"]
-    assert recorded["review"]["reviewer_authentication"] == "none"
+    assert recorded["review"]["reviewer_authentication"] == "host_assignment"
     dependency = wi(root, "create", title="Upstream", outcome="Saved")
     fresh = wi(root, "review_subject", item_id)["subject"]
     wi(root, "update", item_id, depends_on=[dependency["work_item_id"]])

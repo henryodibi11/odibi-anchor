@@ -53,12 +53,13 @@ def bootstrap_cw(project_root, tmp_path, monkeypatch):
     isolated_state.mkdir(exist_ok=True)
     monkeypatch.setenv("ANCHOR_HOME", str(isolated_state))
 
-    from odibi_anchor.bootstrap import init
-    anchor, ROOT, MANIFEST = init(root=str(isolated_root))
+    from odibi_anchor.bootstrap import init_host
+    anchor, ROOT, MANIFEST, host = init_host(root=str(isolated_root))
     from odibi_anchor._dispatcher._compliance import _compliance_audit
 
     return {
         "anchor": anchor,
+        "host": host,
         "ROOT": ROOT,
         "MANIFEST": MANIFEST,
         "_compliance_audit": _compliance_audit,
@@ -166,6 +167,10 @@ class TestActionRouting:
                 output_format="dict",
             )
 
+        with pytest.raises(RuntimeError, match="host-assigned owner"):
+            anchor("save", entry_type="gotcha", content="Wrong store", db_path=db_path)
+        assert not Path(db_path).exists()
+        bootstrap_cw["host"].issue(role="owner", principal="operator")
         saved = anchor(
             "save", entry_type="gotcha", content="Saved caller claim",
             db_path=db_path, output_format="dict",
@@ -617,6 +622,9 @@ class TestKwargsForwarding:
             created = anchor_func("work_item", "create", title="T", outcome="O")
             item_id = re.search(r"# (WI-\d{4}-\d{4}):", created).group(1)
             fingerprint = re.search(r"\*\*Fingerprint:\*\* `(sha256:[0-9a-f]+)`", created).group(1)
+            with pytest.raises(RuntimeError, match="host-assigned owner"):
+                anchor_func("work_item", "approve", item_id, approver="owner")
+            bootstrap_cw["host"].issue(role="owner", principal="owner")
             approved = anchor_func(
                 "work_item", "approve", item_id, provider="asana",
                 operations=["create_tasks"], expected_fingerprint=fingerprint,
@@ -1992,6 +2000,7 @@ class TestProtectiveTag:
         )
         entry_id = insert_result["id"]
         # Run known_bad with a diff that mentions collect
+        bootstrap_cw["host"].issue(role="owner", principal="operator")
         result = anchor_fn("known_bad",
             changed_files=["agent_init.py"],
             proposed_diff="+ df.collect()\n",

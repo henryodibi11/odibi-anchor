@@ -126,7 +126,8 @@ def test_set_target_on_launched_project_is_refused_and_project_still_boots(repla
     with pytest.raises(Exception) as caught:
         call("project", "set_target", "alpha", target=str(moved))
 
-    assert _recovery(caught.value)[0] == "project_retarget_requires_migration"
+    assert caught.value.code == "role_required"
+    assert caught.value.context["required_role"] == "owner"
     assert descriptor.read_bytes() == before
     replay.new_process()
     rebooted = replay.bootstrap("alpha")
