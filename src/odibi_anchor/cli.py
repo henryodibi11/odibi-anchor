@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import sys
 from dataclasses import replace
 from typing import Any
@@ -68,6 +69,11 @@ class _StderrParser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     parser = _StderrParser(prog="anchor", description="Execute odibi-anchor requests as deterministic JSON.")
     parser.add_argument("--root", help="target project root (defaults to normal bootstrap selection)")
+    parser.add_argument("--portfolio", dest="route_portfolio",
+                        help="exec, batch, shell, help: absolute portfolio path; bind the --project-id route "
+                             "from it instead of the launch environment")
+    parser.add_argument("--host-id", dest="route_host", help="portfolio host ID (with --portfolio)")
+    parser.add_argument("--project-id", dest="route_project", help="portfolio project ID (with --portfolio)")
     parser.add_argument("--format", choices=("json",), default="json", help="JSON transport output (core dict format)")
     commands = parser.add_subparsers(dest="command", required=True)
     exec_state_note = "execute once; separate processes do not share session state"
@@ -439,16 +445,48 @@ def _operation_error(operation: str, ns: argparse.Namespace, exc: Exception) -> 
     }
 
 
-def _boot(root: str | None):
+def _boot(root: str | None, route: tuple[str, str, str] | None = None):
     # Bootstrap is historically chatty. Keep the CLI's machine stream pristine.
     from odibi_anchor.bootstrap import init
 
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            dispatcher, _, _ = init(root=root, output_format="dict")
+            if route is None:
+                dispatcher, _, _ = init(root=root, output_format="dict")
+            else:
+                dispatcher = _boot_route(root, *route)
         except Exception as exc:
             raise BootstrapError(str(exc)) from exc
     return dispatcher
+
+
+def _boot_route(root: str | None, config: str, host_id: str, project_id: str):
+    """Bind exactly one portfolio project, as managed bootstrap does, without host roles.
+
+    The portfolio supplies every route setting; a launch environment that disagrees is
+    refused rather than silently mixed in.
+    """
+    from odibi_anchor.startup import launch, prepare_portfolio_runtime
+
+    prepared = prepare_portfolio_runtime(config_path=config, host_id=host_id, project_id=project_id)
+    environment = prepared["environment"]
+    if root is not None and os.path.normcase(os.path.abspath(root)) != os.path.normcase(prepared["target_root"]):
+        raise ValueError("--root differs from the portfolio project's target root")
+    conflicts = sorted(name for name in os.environ
+                       if (name.startswith("ANCHOR_") and os.environ[name] != environment.get(name, os.environ[name]))
+                       or (name in _ROUTE_SETTINGS and name not in environment))
+    if conflicts:
+        raise RuntimeError("launch environment conflicts with the portfolio route: " + ", ".join(conflicts))
+    os.environ.update(environment)
+    return launch(anchor_home=environment["ANCHOR_HOME"], project_id=project_id,
+                  project_root=prepared["target_root"], output_format="dict")
+
+
+# Route settings a portfolio may omit; inherited values would silently change the route.
+_ROUTE_SETTINGS = frozenset({"ANCHOR_PROJECT_ID", "ANCHOR_PROJECT_ROOT", "ANCHOR_HOME", "ANCHOR_MEMORY_DB",
+                             "ANCHOR_DURABLE_ROOT", "ANCHOR_TEST_PYTHON", "ANCHOR_TEST_ENVIRONMENTS",
+                             "ANCHOR_REVIEW_MINIMUM", "ANCHOR_RETENTION_DAYS",
+                             "ANCHOR_RETENTION_MINIMUM_SNAPSHOTS"})
 
 
 def _request(raw: Any, dispatcher: Any, *, shared: bool) -> tuple[dict[str, Any], int]:
@@ -665,8 +703,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, UnicodeError, RequestError) as exc:
         _emit({"ok": False, "error": {"type": "input", "message": error_information(exc)["message"]}})
         return EXIT_INPUT
+    route = (ns.route_portfolio, ns.route_host, ns.route_project)
+    if any(route) and not all(route):
+        return _emit({"ok": False, "error": {
+            "type": "input", "message": "--portfolio, --host-id and --project-id are used together",
+        }}, EXIT_INPUT)
     try:
-        dispatcher = _boot(ns.root)
+        dispatcher = _boot(ns.root, route) if all(route) else _boot(ns.root)
     except Exception as exc:
         _emit({"ok": False, "error": {"category": "bootstrap", **error_information(exc)}})
         return EXIT_BOOTSTRAP

@@ -100,6 +100,25 @@ class WorkflowPlan(TypedDict):
 class ReviewFinding(TypedDict):
     summary: str
     status: Literal["open", "resolved"]
+    reasoning: Annotated[str, Field(description="Why this is (or is no longer) a problem, "
+                                                "including what was looked for and not found.")]
+
+
+@with_config(_Forbid)
+class ReviewCriterion(TypedDict):
+    criterion_id: str
+    checked: Annotated[str, Field(description="What the review ran or inspected for this criterion.")]
+    result: Literal["pass", "fail"]
+    reasoning: str
+
+
+@with_config(_Forbid)
+class WorkflowReview(TypedDict):
+    verdict: Literal["approve", "reject"]
+    files_read: Annotated[list[str], Field(description=(
+        "Relative paths the review read; at least one must be a changed candidate file."))]
+    criteria: Annotated[list[ReviewCriterion], Field(description="One entry per plan criterion.")]
+    findings: Annotated[list[ReviewFinding], Field(description="[] when there are none.")]
 
 
 @with_config(_Forbid)

@@ -88,6 +88,24 @@ def test_retention_configuration_round_trips_and_resolves_to_environment(tmp_pat
     assert "[durability.retention]" in path.read_text()
 
 
+def test_review_minimum_round_trips_resolves_and_rejects_unknown_methods(tmp_path):
+    import json
+
+    path = tmp_path / "anchor.toml"
+    portfolio = _portfolio(tmp_path)
+    minimum = {"low": "separate_session_declared", "high": "human"}
+    portfolio["projects"]["alpha"]["review_minimum"] = minimum
+    write_portfolio(path, portfolio)
+    loaded = load_portfolio(path)
+    assert loaded["projects"]["alpha"]["review_minimum"] == minimum
+    assert json.loads(resolve_project(loaded, host_id="amp-host", project_id="alpha")["environment"][
+        "ANCHOR_REVIEW_MINIMUM"]) == minimum
+    for bad, message in (({"low": "trust_me"}, "must be one of"), ({"urgent": "human"}, "urgent")):
+        portfolio["projects"]["alpha"]["review_minimum"] = bad
+        with pytest.raises(ValueError, match=message):
+            write_portfolio(tmp_path / "bad.toml", portfolio)
+
+
 def test_test_python_round_trips_and_resolves_only_for_its_host(tmp_path):
     path = tmp_path / "anchor.toml"
     portfolio = _portfolio(tmp_path)

@@ -24,14 +24,27 @@ def workflow_requirements(environment: Mapping[str, str] | None = None) -> dict[
         ),
         "measurement": "requires_captured_candidate",
         "producer_closure": "measure_then_review_gate_and_assess_learning",
-        "independent_review": "separate_host_assigned_reviewer_required",
+        "independent_review": "review_record_meeting_project_minimum",
+        "review_minimum": _review_minimum(env),
         "in_session_approval": "trusted_host_required",
         "slack": ("configured_unverified" if configured == len(names) else "incomplete" if configured else "absent"),
         "slack_source": "legacy" if names == LEGACY_SLACK_ENVIRONMENT_VARIABLES else "anchor",
         "decision_store_source": next((key for key in ("ANCHOR_HUMAN_INPUT_STATE_PATH", "XDG_STATE_HOME")
                                        if env.get(key)), "user_default"),
-        "delivery": "requires_qualification_and_exact_owner_approval",
+        "delivery": "requires_qualification_and_exact_owner_approval_except_local_git_ref",
     }
+
+
+def _review_minimum(env: Mapping[str, str]) -> dict[str, str] | str:
+    """The configured minimum review method per risk, or why it cannot be read."""
+    import json
+
+    from odibi_anchor._dispatcher._workflow_evidence import DEFAULT_REVIEW_MINIMUM, REVIEW_MINIMUM_ENV
+
+    try:
+        return {**DEFAULT_REVIEW_MINIMUM, **json.loads(env.get(REVIEW_MINIMUM_ENV) or "{}")}
+    except (TypeError, ValueError):
+        return "invalid"
 
 
 def compare_approval_environments(parent: Mapping[str, str], child: Mapping[str, str]) -> dict[str, object]:

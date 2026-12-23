@@ -377,6 +377,10 @@ def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
         next_step = {"draft": "accept_plan", "planned": "implement",
                      "implemented": "qualify", "qualified": "request_delivery_authority",
                      "approved_for_delivery": "deliver", "delivered": "verify_delivery"}[state["progress"]]
+        if next_step == "request_delivery_authority" and (
+                state["plan"].get("destination") or {}).get("kind") == "local_git_ref":
+            # A local ref needs no owner approval: update it, then verify.
+            next_step = "verify_delivery"
     recapture_required = False
     recovery_reason = None
     if next_step == "qualify":
@@ -426,9 +430,14 @@ def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
         if criterion["method"] != "review"
         and state.get("measurements", {}).get(criterion["id"], {}).get("status") != "satisfied"
     ]
+    from odibi_anchor._dispatcher._workflow_evidence import review_minimum
+    from odibi_anchor.codebase._workflow import review_meets
+
+    packet["review_minimum"] = review_minimum(state["plan"])
+    recorded = state.get("review_result") or {}
+    # A satisfied review below the project's minimum still needs a stronger review.
     packet["review_required"] = state["progress"] == "implemented" and (
-        state.get("review_result") or {}
-    ).get("status") != "satisfied"
+        recorded.get("status") != "satisfied" or not review_meets(recorded.get("method"), packet["review_minimum"]))
     operation: dict[str, Any] = {"status": "external_required", "kind": "workflow_work",
                                  "reason": next_step, "destination_mutation_authorized": False}
     if recovery_reason:
@@ -461,11 +470,13 @@ def workflow_packet(path: str | Path, *, session_state: Any) -> dict[str, Any]:
             if task_closure_state(path, state["candidate"]["producer"]) != "closed":
                 operation.update(kind="producer_closure", required_context=[], reason=(
                     "Close the producer with applicable review, gate and learning first; then "
-                    "hand off this candidate to a host-assigned read-only reviewer."
+                    "hand off this candidate to a separate read-only review task."
                 ))
             else:
-                operation.update(kind="workflow_review", required_context=["reviewer", "findings"], reason=(
-                    "A host-assigned reviewer must inspect this exact candidate in a separate read-only task. "
+                operation.update(kind="workflow_review", required_context=["reviewer", "review"],
+                                 review_minimum=packet["review_minimum"], reason=(
+                    "Review this exact candidate in a separate read-only task and record workflow review "
+                    "with the review record. The review method must be at least review_minimum. "
                     "All open findings block qualification, including minor findings."
                 ))
         else:

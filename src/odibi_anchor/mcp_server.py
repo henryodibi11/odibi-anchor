@@ -47,8 +47,8 @@ from odibi_anchor._dispatcher._request_adapter import (
 from odibi_anchor._mcp_types import (
     LearningEvidence,
     LearningProvenance,
-    ReviewFinding,
     WorkflowPlan,
+    WorkflowReview,
 )
 from odibi_anchor._recovery import attach_recovery
 from odibi_anchor._utils._output_hints import estimate_tokens
@@ -949,7 +949,7 @@ def anchor_workflow(
     request_id: str | _Unset = None,
     expected_generation: int | _Unset = None,
     plan: WorkflowPlan | _Unset = None,
-    findings: list[ReviewFinding] | _Unset = None,
+    review: WorkflowReview | _Unset = None,
     reason: str | _Unset = None,
     blocker_kind: Literal[
         "missing_evidence", "unavailable", "unsafe", "awaiting_authority",
@@ -981,7 +981,9 @@ def anchor_workflow(
         plan: check_plan, create and replan only. Send check_plan first: it lists every
             problem accept_plan would refuse and stores nothing. create and replan refuse
             a plan with any of those problems.
-        findings: review only: [] or finding objects.
+        review: review only: the review record. Anchor checks every plan criterion is
+            addressed, cited files exist, at least one changed file was read and an approving
+            verdict has no open finding or failed criterion, then labels how the review ran.
         reason: replan, block and cancel only.
         blocker_kind: block only.
         resolution: resume only.

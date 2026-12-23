@@ -123,7 +123,14 @@ def contract_for(mode: str | None, *, profile: TaskProfile | Mapping[str, Any] |
         notes.append("A source_change task requires a clean initial Git worktree.")
     review = dict(_REVIEW_BY_RIGOR[resolved.rigor])
     review["required_angles"] = list(review["required_angles"])
-    review["self_review_allowed"] = False
+    if workflow_required:
+        from odibi_anchor._dispatcher._workflow_evidence import review_minimum
+
+        # The project's minimum for this risk; a review below it is recorded but cannot qualify.
+        review["workflow_review_minimum"] = review_minimum({"risk": resolved.risk, "rigor": resolved.rigor})
+        review["self_review_allowed"] = review["workflow_review_minimum"] == "same_session"
+    else:
+        review["self_review_allowed"] = False
     return {
         "kind": "mode_contract",
         "mode": mode,
@@ -141,6 +148,7 @@ def contract_for(mode: str | None, *, profile: TaskProfile | Mapping[str, Any] |
         "owner_touchpoints": {
             "plan_approval": resolved.work_type == "design",
             "delivery_approval": workflow_required,
+            "delivery_approval_exempt_destinations": ["local_git_ref"] if workflow_required else [],
             "lessons": True,
             "blockers": True,
         },

@@ -647,6 +647,7 @@ def bootstrap_managed_project(
             "ANCHOR_DURABLE_ROOT",
             "ANCHOR_TEST_PYTHON",
             "ANCHOR_TEST_ENVIRONMENTS",
+            "ANCHOR_REVIEW_MINIMUM",
             "ANCHOR_RETENTION_DAYS",
             "ANCHOR_RETENTION_MINIMUM_SNAPSHOTS",
         }

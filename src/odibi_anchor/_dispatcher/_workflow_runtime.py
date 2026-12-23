@@ -32,7 +32,7 @@ WRITE_COMMANDS = frozenset({"create", "accept_plan", "implemented", "review", "q
 
 
 def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None, _hosted=False,
-                    request_id=None, expected_generation=None, plan=None, findings=None,
+                    request_id=None, expected_generation=None, plan=None, review=None,
                     reason=None, blocker_kind=None, resolution=None, criterion_id=None,
                     timeout_minutes=None, provider=None, in_session_approval=None,
                     wait_seconds=None, artifact_adoption_sha256=None, offset=None, limit=None,
@@ -82,6 +82,8 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
         raise ValueError("offset and limit apply only to workflow list")
     if artifact_adoption_sha256 is not None and command != "replan":
         raise ValueError("artifact_adoption_sha256 applies only to replan")
+    if (review is not None) != (command == "review"):
+        raise ValueError("workflow review requires review, the review record; no other command takes it")
     owner_options = {"timeout_minutes": timeout_minutes, "provider": provider,
                      "in_session_approval": in_session_approval, "wait_seconds": wait_seconds}
     for name, value in owner_options.items():
@@ -101,7 +103,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     if wait_seconds is not None and (type(wait_seconds) is not int or not 0 <= wait_seconds <= 120):
         raise ValueError("wait_seconds must be an integer from 0 to 120 (default 45)")
     public_request = {"command": command, "expected_generation": expected_generation,
-                      "plan": plan, "findings": findings, "reason": reason,
+                      "plan": plan, "review": review, "reason": reason,
                       "blocker_kind": blocker_kind, "resolution": resolution}
     if criterion_id is not None:
         public_request["criterion_id"] = criterion_id
@@ -118,7 +120,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     replayed = False
     if command == "list":
         if any(value is not None for value in (
-            workflow_id, request_id, expected_generation, plan, findings, reason,
+            workflow_id, request_id, expected_generation, plan, review, reason,
             blocker_kind, resolution, criterion_id,
         )):
             raise ValueError("workflow list takes only offset, limit and output_format")
@@ -128,7 +130,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     elif command == "check_claim":
         from odibi_anchor._dispatcher._workflow_evidence import check_claim
 
-        if not workflow_id or any(v is not None for v in (plan, findings, request_id, expected_generation,
+        if not workflow_id or any(v is not None for v in (plan, review, request_id, expected_generation,
                                                          reason, blocker_kind, resolution, criterion_id)):
             raise ValueError("check_claim takes only the exact workflow_id")
         packet = check_claim(path, session_state=session_state, workflow_id=workflow_id)
@@ -277,19 +279,18 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                             payload["producer_assignment"]["contributors"] = list(assignment.contributors)
                 elif command == "review":
                     operation = "record_review"
-                    payload = collect_review(path, session_state=session_state, workflow_id=workflow_id, findings=findings)
-                    if not assignment or assignment.role != "reviewer":
-                        raise WorkflowError("role_required", "a host-assigned reviewer is required")
-                    if (payload["kind"] != "independent" or not payload["distinct_session"]
-                            or assignment.principal in state.get("producer_principals", ())
-                            or assignment.principal == state["admission"].get("producer_principal")):
-                        raise WorkflowError("review_required", "use a separate read-only reviewer for this candidate")
-                    payload.update(reviewer_authentication="host_assignment", reviewer_principal=assignment.principal,
-                                   **assignment.provenance())
-                    payload["subject"]["reviewer_authentication"] = "host_assignment"
+                    payload = collect_review(path, session_state=session_state, workflow_id=workflow_id, review=review)
+                    if assignment and assignment.role == "reviewer":
+                        # Only a host that controls session permissions can enforce separation.
+                        if (payload["method"] != "separate_session_declared"
+                                or assignment.principal in state.get("producer_principals", ())
+                                or assignment.principal == state["admission"].get("producer_principal")):
+                            raise WorkflowError("review_required", "use a separate read-only reviewer for this candidate")
+                        payload.update(method="separate_session_enforced", reviewer_principal=assignment.principal,
+                                       **assignment.provenance())
                 elif command == "verify_delivery":
                     payload = observe_destination(path, session_state=session_state, workflow_id=workflow_id)
-                    if state["progress"] == "approved_for_delivery" or state["status"] == "blocked":
+                    if state["progress"] in {"approved_for_delivery", "qualified"} or state["status"] == "blocked":
                         state = transition_workflow(
                             path, owner=workflow_owner(session_state), workflow_id=workflow_id,
                             expected_generation=expected_generation, request_id=request_id + ":readback",

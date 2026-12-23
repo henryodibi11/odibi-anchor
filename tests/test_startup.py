@@ -539,6 +539,39 @@ def test_prepare_portfolio_runtime_registers_exact_route_without_mutating_enviro
     assert again["registration"]["status"] == "existing"
 
 
+def test_cli_portfolio_route_binds_one_project_and_refuses_a_conflicting_environment(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    config, target, state = tmp_path / "anchor.toml", tmp_path / "target", tmp_path / "state"
+    target.mkdir()
+    write_portfolio(config, {
+        "schema_version": 1, "authority": {"id": "work", "trust_domain": "work"},
+        "hosts": {"local": {"adapter": "amp", "local_state_root": str(state)}},
+        "projects": {"alpha": {"targets": {"local": str(target)}, "review_minimum": {"low": "same_session"}}},
+        "personas": {},
+    })
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("ANCHOR_", "CW_SLACK_"))}
+    route = ["--portfolio", str(config), "--host-id", "local", "--project-id", "alpha"]
+
+    def cli(*args, environ=env, stdin='{"action": "status"}'):
+        result = subprocess.run([sys.executable, "-m", "odibi_anchor.cli", *route, *args], input=stdin,
+                                capture_output=True, text=True, env=environ, cwd=tmp_path, timeout=120)
+        return result.returncode, [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+
+    code, [status] = cli("batch")
+    assert code == 0, status
+    binding = status["result"]["runtime"]["route_binding"]
+    assert binding["project_id"] == "alpha" and os.path.samefile(binding["target_root"], target)
+    assert (state / ".agent_memory.db").is_file()
+    code, [refused] = cli("batch", environ={**env, "ANCHOR_REVIEW_MINIMUM": '{"high": "same_session"}'})
+    assert code != 0 and "ANCHOR_REVIEW_MINIMUM" in refused["error"]["message"]
+    route = route[:4]
+    code, [partial] = cli("batch")
+    assert code != 0 and "used together" in partial["error"]["message"]
+
+
 def test_prepare_portfolio_runtime_restores_v2_database_and_managed_projects(tmp_path):
     from odibi_anchor import durability
 
@@ -1136,7 +1169,7 @@ def test_launch_requirements_do_not_contact_slack_or_create_a_decision_store(tmp
     report = doctor(environment=child)["capabilities"]["workflow"]
     assert report["candidate_capture"] == "fresh_host_receipt_required"
     assert report["slack"] == "absent"
-    assert report["independent_review"] == "separate_host_assigned_reviewer_required"
+    assert report["independent_review"] == "review_record_meeting_project_minimum"
     assert compare_approval_environments(parent, child) == {
         "same_decision_path": False, "parent_slack": "configured_unverified", "child_slack": "absent",
     }

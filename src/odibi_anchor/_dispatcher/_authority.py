@@ -119,8 +119,9 @@ class HostSession:
         selector = str(args[0] if args else kwargs.get("command", kwargs.get("action", ""))).strip().lower()
         mutation = bool(set(effects) - {"read", "orient"})
         required = None
-        if ((action == "work_item" and selector in {"review", "review_batch"})
-                or (action == "workflow" and selector == "review")):
+        # A workflow review needs no host role: Anchor records the method it observed and
+        # qualification compares it with the project's minimum.
+        if action == "work_item" and selector in {"review", "review_batch"}:
             required = "reviewer"
         elif (action in {"db_migrate", "register_tool", "save_snap", "archive", "import_md"}
               or kwargs.get("db_path") is not None

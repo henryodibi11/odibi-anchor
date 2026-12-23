@@ -15,8 +15,15 @@ from odibi_anchor._dispatcher._workflow_evidence import (
     runtime_environment,
 )
 from odibi_anchor.codebase._task_authority import persist_accepted_task
-from odibi_anchor.codebase._workflow import WorkflowError, create_workflow, transition_workflow
+from odibi_anchor.codebase._workflow import (
+    WorkflowError,
+    create_workflow,
+    digest,
+    read_workflow,
+    transition_workflow,
+)
 from odibi_anchor.planning._task_profile import normalize_task_profile
+from tests._dispatcher.reviewer import record_for
 from tests.codebase.test_task_authority import fresh_state, result, state
 
 
@@ -101,21 +108,79 @@ def test_out_of_band_scope_expansion_cannot_be_qualified(work):
 
 def test_same_task_cannot_supply_high_risk_review(work):
     db, producer, workflow = work
-    with pytest.raises(WorkflowError, match="cannot review its own"):
-        collect_review(db, session_state=producer, workflow_id=workflow["workflow_id"], findings=[])
+    with pytest.raises(WorkflowError, match="separate session"):
+        collect_review(db, session_state=producer, workflow_id=workflow["workflow_id"], review=record_for(workflow))
 
 
-def test_review_records_task_separation_without_inventing_authentication(work):
+def test_separate_task_review_is_recorded_as_declared_with_its_content(work):
     db, _, workflow = work
-    observer = reviewer(work)
-    review = collect_review(db, session_state=observer, workflow_id=workflow["workflow_id"], findings=[])
-    assert review["kind"] == "independent"
-    assert review["reviewer"] == "ltw_review"
-    assert review["independence"] == "separate_read_only_accepted_task"
-    assert review["separate_read_only_accepted_task"] is True
-    assert review["reviewer_authentication"] == "none"
-    assert review["distinct_session"] is True
-    assert review["evidence_kind"] == "agent_judgment"
+    record = record_for(workflow, [{"summary": "Boundary value", "status": "resolved",
+                                    "reasoning": "Looked for VALUE below zero; none found."}])
+    review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"], review=record)
+    assert review["method"] == "separate_session_declared"
+    assert review["reviewer"] == "ltw_review" and review["status"] == "satisfied"
+    assert review["record"] == record
+    assert review["evidence_ref"] == digest(record)
+
+
+def _broken(workflow, **changes):
+    return {**record_for(workflow), **changes}
+
+
+def _unchanged_note(workflow):
+    """A file the reviewer can read that is not part of the candidate (ignored by Git)."""
+    root = Path(workflow["owner"]["target_root"])
+    (root / ".git" / "info").mkdir(parents=True, exist_ok=True)
+    (root / ".git" / "info" / "exclude").write_text("notes.md\n")
+    (root / "notes.md").write_text("context\n")
+    return root
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda w: _broken(w, criteria=[]), "each plan criterion exactly once"),
+    (lambda w: _broken(w, criteria=record_for(w)["criteria"] * 2), "each plan criterion exactly once"),
+    (lambda w: _broken(w, files_read=[]), "at least one"),
+    (lambda w: _broken(w, files_read=["missing.py", "source.py"]), "missing.py, which is not a file"),
+    (lambda w: _broken(w, files_read=["../outside.py", "source.py"]), "not a file in the candidate"),
+    (lambda w: _broken(w, files_read=["notes.md"]), "changed candidate file"),
+    (lambda w: _broken(w, findings=[{"summary": "Gap", "status": "open", "reasoning": "Unhandled"}]),
+     "approving review cannot have open findings"),
+    (lambda w: _broken(w, criteria=[{**item, "result": "fail"} for item in record_for(w)["criteria"]]),
+     "approving review cannot have open findings or failed criteria"),
+    (lambda w: _broken(w, findings=[{"summary": "Gap", "status": "resolved", "reasoning": " "}]),
+     "nonempty reasoning"),
+    (lambda w: {key: value for key, value in record_for(w).items() if key != "verdict"}, "exactly"),
+])
+def test_review_record_mechanical_checks_refuse_incomplete_reviews(work, change, message):
+    db, _, workflow = work
+    root = _unchanged_note(workflow)
+    (root.parent / "outside.py").write_text("OUTSIDE = 1\n")
+    with pytest.raises(ValueError, match=message):
+        collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"], review=change(workflow))
+
+
+def test_review_may_cite_unchanged_files_alongside_changed_ones(work):
+    db, _, workflow = work
+    _unchanged_note(workflow)
+    review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"],
+                            review=_broken(workflow, files_read=["notes.md", "source.py"]))
+    assert review["record"]["files_read"] == ["notes.md", "source.py"]
+
+
+def test_below_minimum_review_stays_recorded_but_does_not_qualify(work, monkeypatch):
+    db, producer, workflow = work
+    assert workflow["plan"]["risk"] == "high"
+    retain_evidence(work, method="separate_session_declared")
+    with pytest.raises(WorkflowError, match="below this project's high-risk minimum separate_session_enforced"):
+        qualify_recorded(db, session_state=producer, workflow_id=workflow["workflow_id"],
+                         expected_generation=4, request_id="qualify")
+    assert read_workflow(db, owner=workflow_owner(producer),
+                         workflow_id=workflow["workflow_id"])["review_result"]["method"] == "separate_session_declared"
+    # The project may set its own minimum; a high-risk floor still refuses same_session.
+    monkeypatch.setenv("ANCHOR_REVIEW_MINIMUM", '{"high": "same_session"}')
+    qualified = qualify_recorded(db, session_state=producer, workflow_id=workflow["workflow_id"],
+                                 expected_generation=4, request_id="qualify")
+    assert qualified["qualification"]["review_minimum"] == "separate_session_declared"
 
 
 @pytest.mark.parametrize("field", ["plan_sha256", "review_candidate_sha256"])
@@ -137,7 +202,7 @@ def test_write_capable_reviewer_is_not_independent(work):
     db, _, workflow = work
     observer = reviewer(work, mode="implementation")
     with pytest.raises(WorkflowError, match="read-only verification task"):
-        collect_review(db, session_state=observer, workflow_id=workflow["workflow_id"], findings=[])
+        collect_review(db, session_state=observer, workflow_id=workflow["workflow_id"], review=record_for(workflow))
 
 
 def test_review_rejects_candidate_change_after_implementation(work):
@@ -145,13 +210,13 @@ def test_review_rejects_candidate_change_after_implementation(work):
     observer = reviewer(work)
     (Path(producer.target_root) / "source.py").write_text("VALUE = 4\n")
     with pytest.raises(WorkflowError, match="candidate changed"):
-        collect_review(db, session_state=observer, workflow_id=workflow["workflow_id"], findings=[])
+        collect_review(db, session_state=observer, workflow_id=workflow["workflow_id"], review=record_for(workflow))
 
 
 def test_open_review_finding_remains_failed(work):
     db, _, workflow = work
     review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"],
-                            findings=[{"summary": "Missing boundary case", "status": "open"}])
+                            review=record_for(workflow, [{"summary": "Missing boundary case", "status": "open"}]))
     assert review["status"] == "failed"
 
 
@@ -231,7 +296,7 @@ def complete_producer(work):
     return retained
 
 
-def retain_evidence(work, *, skipped=0, close=True):
+def retain_evidence(work, *, skipped=0, close=True, method="separate_session_enforced"):
     db, producer, workflow = work
     candidate = workflow["candidate"]
     measurement = collect_test_measurement(
@@ -243,8 +308,8 @@ def retain_evidence(work, *, skipped=0, close=True):
     )
     transition_workflow(db, owner=workflow_owner(producer), workflow_id=workflow["workflow_id"],
                         expected_generation=2, request_id="measurement", operation="record_check", payload=measurement)
-    review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"], findings=[])
-    review.update(reviewer_authentication="host_assignment", assignment_id="fixture-reviewer")
+    review = collect_review(db, session_state=reviewer(work), workflow_id=workflow["workflow_id"], review=record_for(workflow))
+    review["method"] = method  # a host-assigned reviewer records separate_session_enforced
     retained = transition_workflow(db, owner=workflow_owner(producer), workflow_id=workflow["workflow_id"],
                                    expected_generation=3, request_id="review", operation="record_review", payload=review)
     if close:
@@ -265,7 +330,7 @@ def test_only_retained_fresh_evidence_qualifies_and_retry_is_idempotent(work):
     assert first == repeated
     assert first["progress"] == "qualified"
     assert first["completed"] is False
-    assert first["qualification"]["review"]["reviewer_authentication"] == "host_assignment"
+    assert first["qualification"]["review"]["method"] == "separate_session_enforced"
 
 
 def test_retained_skips_block_qualification(work):
