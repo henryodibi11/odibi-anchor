@@ -175,7 +175,7 @@ def _approval_mismatch(mismatches, expected, *, operation, workflow_id, generati
     )])
 
 
-def _owner_wait(result, *, operation, workflow_id, generation):
+def _owner_wait(result, *, operation, workflow_id, generation, hosted):
     """Report an unanswered owner request as a normal result; nothing was transitioned."""
     from odibi_anchor._recovery import dispatcher_operation
 
@@ -184,6 +184,22 @@ def _owner_wait(result, *, operation, workflow_id, generation):
                "request_id": "<new-request-id>", "output_format": "dict"}
     channels = result.get("channels") or ["chat_in_session"]
     provider = "databricks_in_session" if "databricks_in_session" in channels else "chat_in_session"
+    packet = {"kind": "workflow_owner_approval", "schema_version": 1, "authority": "projection",
+              "command": operation, "workflow_id": workflow_id, "generation": generation, **result,
+              "state_changed": False, "destination_mutation_performed": False}
+    if not hosted:
+        from odibi_anchor.owner_approval import portable_guidance
+
+        guidance = portable_guidance(status)
+        if status == "approval_required":
+            # A local recheck must not open a remote request if configuration changes.
+            request["provider"] = provider
+        check = dispatcher_operation("workflow", operation, kwargs=request, reason=guidance,
+                                     requires_owner=status != "pending")
+        handoff = {"status": "external_required", "kind": "owner_approval",
+                   "requires_owner": True, "reason": guidance}
+        return {**packet, "guidance": guidance, "next_operation": check if status == "pending" else handoff,
+                "available_operations": [check] if status in ("pending", "approval_required") else []}
     check = dispatcher_operation(
         "workflow", operation, kwargs=request,
         reason=("check whether the owner replied; the open request is reused, never posted twice"
@@ -206,15 +222,13 @@ def _owner_wait(result, *, operation, workflow_id, generation):
         "expired": "The owner request expired without a reply. Stop and report that approval is waiting.",
         "declined": "The owner declined this exact request. Nothing was approved.",
     }[status]
-    return {"kind": "workflow_owner_approval", "schema_version": 1, "authority": "projection",
-            "command": operation, "workflow_id": workflow_id, "generation": generation, **result,
-            "guidance": guidance, "state_changed": False, "destination_mutation_performed": False,
+    return {**packet, "guidance": guidance,
             "next_operation": operations[0], "available_operations": operations}
 
 
 def _owner_transition(path, prepare, *, operation, transition, verb, intro, session_state, workflow_id,
                       request_id, timeout_minutes, public_request, provider, in_session_approval,
-                      wait_seconds):
+                      wait_seconds, hosted):
     """Ask the owner through owner_approval; only an approved exact reply transitions."""
     from odibi_anchor.owner_approval import DEFAULT_WAIT_SECONDS, OwnerApprovalMismatch, request_owner_approval
 
@@ -232,7 +246,7 @@ def _owner_transition(path, prepare, *, operation, transition, verb, intro, sess
     if result["approval_response"] != prepared["approval_response"]:
         raise WorkflowError("authority_required", "owner challenge differs from the prepared challenge")
     if result["status"] != "approved":
-        return _owner_wait(result, operation=operation, workflow_id=workflow_id,
+        return _owner_wait(result, operation=operation, workflow_id=workflow_id, hosted=hosted,
                            generation=subject["generation"])
     if prepare(path, session_state=session_state, workflow_id=workflow_id) != prepared:
         raise WorkflowError("stale_evidence", f"{_STALE[operation]} changed during human approval")
@@ -270,7 +284,7 @@ def prepare_delivery(path, *, session_state, workflow_id):
 
 def request_delivery_approval(path, *, session_state, workflow_id, request_id, timeout_minutes=30,
                               public_request=None, provider=None, in_session_approval=None,
-                              wait_seconds=None):
+                              wait_seconds=None, hosted=True):
     """Ask the owner to approve the exact candidate and destination, then CAS.
 
     Only an approved reply transitions. A pending, approval_required, expired or declined
@@ -282,7 +296,7 @@ def request_delivery_approval(path, *, session_state, workflow_id, request_id, t
                                "separation does not authenticate a different reviewer."),
         session_state=session_state, workflow_id=workflow_id, request_id=request_id,
         timeout_minutes=timeout_minutes, public_request=public_request, provider=provider,
-        in_session_approval=in_session_approval, wait_seconds=wait_seconds,
+        in_session_approval=in_session_approval, wait_seconds=wait_seconds, hosted=hosted,
     )
 
 
@@ -306,7 +320,7 @@ def prepare_revocation(path, *, session_state, workflow_id):
 
 def request_delivery_revocation(path, *, session_state, workflow_id, request_id,
                                 timeout_minutes=30, public_request=None, provider=None,
-                                in_session_approval=None, wait_seconds=None):
+                                in_session_approval=None, wait_seconds=None, hosted=True):
     """Withdraw only the exact retained grant confirmed by the owner; same rules as approval."""
     return _owner_transition(
         path, prepare_revocation, operation="revoke_delivery", transition="revoke_delivery",
@@ -314,7 +328,7 @@ def request_delivery_revocation(path, *, session_state, workflow_id, request_id,
                               "destination or prove that an external operation did not occur."),
         session_state=session_state, workflow_id=workflow_id, request_id=request_id,
         timeout_minutes=timeout_minutes, public_request=public_request, provider=provider,
-        in_session_approval=in_session_approval, wait_seconds=wait_seconds,
+        in_session_approval=in_session_approval, wait_seconds=wait_seconds, hosted=hosted,
     )
 
 

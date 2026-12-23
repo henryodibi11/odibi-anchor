@@ -31,7 +31,7 @@ WRITE_COMMANDS = frozenset({"create", "accept_plan", "implemented", "review", "q
                             "request_delivery_approval", "revoke_delivery", "verify_delivery", "block", "resume", "cancel", "replan"})
 
 
-def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None,
+def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None, _hosted=False,
                     request_id=None, expected_generation=None, plan=None, findings=None,
                     reason=None, blocker_kind=None, resolution=None, criterion_id=None,
                     timeout_minutes=None, provider=None, in_session_approval=None,
@@ -212,7 +212,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                                       workflow_id=workflow_id, request_id=request_id,
                                       timeout_minutes=approval_timeout, public_request=public_request,
                                       provider=provider, in_session_approval=in_session_approval,
-                                      wait_seconds=wait_seconds)
+                                      wait_seconds=wait_seconds, hosted=_hosted)
                 if state.get("kind") == "workflow_owner_approval":
                     # Not approved yet: nothing was transitioned or stored for replay.
                     return {**state, "packet_sha256": digest(state)}

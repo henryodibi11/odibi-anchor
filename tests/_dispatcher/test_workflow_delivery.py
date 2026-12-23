@@ -156,6 +156,30 @@ def test_real_delivery_and_revoke_challenges_match_the_windows_transport(deliver
     assert windows._APPROVAL_PATTERN.search("Withdraw.\nReply exactly: " + revocation["approval_response"])
 
 
+@pytest.mark.parametrize('revoke', [False, True])
+def test_plain_workflow_waits_for_the_exact_host_decision(delivery, revoke):
+    from odibi_anchor.owner_approval import request_owner_approval
+
+    if revoke:
+        chat_approve(delivery)
+    prepare = delivery.d.prepare_revocation if revoke else delivery.d.prepare_delivery
+    request = delivery.d.request_delivery_revocation if revoke else delivery.d.request_delivery_approval
+    prepared = prepare(delivery.db, **delivery.args)
+    waiting = request(delivery.db, **delivery.args, hosted=False, request_id='ask', provider='databricks_in_session')
+    assert waiting['next_operation']['status'] == 'external_required'
+    assert not waiting['state_changed'] and prepare(delivery.db, **delivery.args) == prepared
+    check, = waiting['available_operations']
+    assert check['kwargs']['provider'] == 'databricks_in_session' and 'in_session_approval' not in check['kwargs']
+    decision = request_owner_approval(operation='revoke_delivery' if revoke else 'request_delivery_approval',
+                                      subject=prepared['subject'], verb='REVOKE' if revoke else 'APPROVE',
+                                      prompt='Review exact candidate', provider='chat_in_session',
+                                      in_session_approval=prepared['approval_response'])
+    state = request(delivery.db, **delivery.args, hosted=False, request_id='recheck', provider=check['kwargs']['provider'])
+    assert state['progress'] == ('qualified' if revoke else 'approved_for_delivery')
+    if not revoke:
+        assert state['approval']['authority_ref'] == decision['authority_ref']
+
+
 def test_windows_without_slack_asks_in_session_and_never_opens_a_dialog(delivery, monkeypatch):
     owner = importlib.import_module("odibi_anchor.human_input_owner")
     windows = importlib.import_module("odibi_anchor.human_input_windows")

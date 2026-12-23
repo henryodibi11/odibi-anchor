@@ -989,8 +989,8 @@ def anchor_workflow(
         timeout_minutes: request_delivery_approval and revoke_delivery only: the owner's
             response window, 1 to 240 minutes (default 30).
         provider: request_delivery_approval and revoke_delivery only: "chat_in_session" (or
-            "databricks_in_session") to complete with the reply the owner typed in this session.
-        in_session_approval: with provider only: exactly the approval_response the owner typed.
+            "databricks_in_session") to check for a recorded decision without opening a remote request.
+        in_session_approval: host-assigned owner only, with provider and the exact verified reply.
         wait_seconds: request_delivery_approval and revoke_delivery only: how long to wait for a
             Slack reply before returning status "pending", 0 to 120 (default 45).
         offset: list only: nonnegative page offset, default 0. Follow next_offset until null.

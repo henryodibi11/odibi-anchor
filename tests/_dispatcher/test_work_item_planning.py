@@ -257,13 +257,14 @@ def test_approved_plan_writes_approvals_bound_to_fingerprints_and_dependencies(t
     assert call(tmp_path, "show", second)["plan_approval"]["approved"] is False
 
 
-def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, owner):
+@pytest.mark.parametrize("hosted", [True, False])
+def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, owner, hosted):
     owner["response"] = PENDING
     item_id = call(tmp_path, "create", title="T", outcome="O")["work_item_id"]
     review(tmp_path, item_id, "problem")
     path = tmp_path / "work_items" / f"{item_id}.md"
     before = path.read_bytes()
-    result = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="direct", wait_seconds=5)
+    result = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="direct", wait_seconds=5, _hosted=hosted)
     assert path.read_bytes() == before
     assert result["status"] == "pending" and result["write_performed"] is False
     assert owner["calls"][0]["wait_seconds"] == 5
@@ -271,6 +272,10 @@ def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, o
     assert operations["check_again"] == (
         f'anchor("work_item", "request_plan_approval", work_items=["{item_id}"], rigor="direct", readiness_version=1)'
     )
+    if not hosted:
+        assert set(operations) == {"check_again"}
+        assert "authenticated owner" in result["guidance"]
+        return
     assert 'provider="chat_in_session"' in operations["complete_in_session"]
     assert PENDING["approval_response"] in operations["complete_in_session"]
 

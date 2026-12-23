@@ -569,6 +569,8 @@ def render_work_item_result(selector: str, result: dict[str, Any]) -> str:
             for x in result.get("open_minor_findings", [])
         ]
         lines += [f"- {x['purpose']}: `{x['operation']}`" for x in result.get("next_operations", [])]
+        if result.get("guidance"):
+            lines.append(result["guidance"])
         return "\n".join(lines)
     return "\n".join(
         [
@@ -597,6 +599,7 @@ def work_item_action(
     renderer: Callable[[str, dict[str, Any]], str] | None = None,
     _task_window_id: str | None = None,
     _assignment: Any = None,
+    _hosted: bool = False,
     expected_sha256: str | None = None,
     expected_revision: int | None = None,
     write_version: int = 1,
@@ -658,7 +661,7 @@ def work_item_action(
     elif command == "request_plan_approval":
         if item_id:
             raise ValueError("request_plan_approval takes work_items=[...], not a work item ID")
-        result = _request_plan_approval(artifact_root, changes, expected_sha256=expected_sha256,
+        result = _request_plan_approval(artifact_root, changes, hosted=_hosted, expected_sha256=expected_sha256,
                                         expected_revision=expected_revision, allow_destructive=allow_destructive)
     elif command == "review_batch":
         if item_id:
@@ -1509,7 +1512,7 @@ def _check_plan(artifact_root: str | Path, values: dict[str, Any]) -> dict[str, 
                             + (["Legacy readiness does not require addressed plan content."] if version == 1 else [])}
 
 
-def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *, expected_sha256: str | None = None,
+def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *, hosted: bool, expected_sha256: str | None = None,
                            expected_revision: int | None = None, allow_destructive: bool = False) -> dict[str, Any]:
     from odibi_anchor._dispatcher._artifact_observation import check_expected
 
@@ -1615,6 +1618,16 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
             + (f', expected_revision={expected_revision}' if expected_revision is not None else "")
             + (f', spec="{spec["name"]}"' if spec else "")
         )
+        if not hosted:
+            from odibi_anchor.owner_approval import portable_guidance
+
+            result["guidance"] = portable_guidance(status)
+            if status == "approval_required":
+                provider = values.get("provider") or outcome["channels"][0]
+                call += f', provider="{provider}"'
+            if status in ("pending", "approval_required"):
+                result["next_operations"] = [{"purpose": "check_again", "operation": call + ")"}]
+            return result
         reply = outcome.get("approval_response") or f"APPROVE {outcome.get('challenge_sha256', '')}"
         result["next_operations"] = [
             {"purpose": "check_again", "operation": call + ")"},

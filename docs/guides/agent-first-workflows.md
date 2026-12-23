@@ -15,19 +15,14 @@ The owner is needed at four points only:
 
 ## Owner approval
 
-One rule for plan approval, delivery, revocation and memory promotion.
+For plan approval, delivery and revocation, separate requesting a decision from verifying who made it.
 
 - The challenge is `APPROVE <64 lowercase hex>` (or `REVOKE <64 hex>`), the SHA-256 of the exact
   subject. It never carries a `sha256:` prefix, so every transport can match it.
-- Channels open at the same time and the first valid reply wins:
-  - Slack (`ANCHOR_SLACK_*`): authenticated remote identity, works from a phone.
-  - In-session chat (`provider="chat_in_session"`): the host confirms the owner typed the
-    reply in the session. Recorded as lower assurance, like `databricks_in_session`.
-  - Databricks in-session, and the local Windows dialog when no other channel is configured.
-- A request never blocks for long. `request_*_approval` posts the challenge, waits at most
-  `wait_seconds`, and otherwise returns `status: "pending"` with two copy-ready operations:
-  check again, or complete with the in-session reply. The pending request expires after
-  `timeout_minutes` (default 30); the agent then stops and reports that approval is waiting.
+- With authorized Slack configuration, omit `provider` to request an authenticated response. A plain CLI or MCP client can check a `pending` request without relaying the reply. Stop on decline or expiry. The default response window is 30 minutes.
+- To avoid a remote post, specify `provider="chat_in_session"` or `provider="databricks_in_session"` without a reply. If Anchor returns `approval_required`, the client has no decision yet. A provider name, a notebook session and a copy of the challenge do not prove owner identity.
+- Only a trusted host may submit `in_session_approval` after observing the actual owner response. In-session assertions retain their lower assurance. A plain client can resume after the host records a decision in the same protected human-input store. Refresh the plan or workflow first. If still outstanding, repeat the request with the same provider, no reply and a fresh workflow request ID. Anchor checks the operation and exact subject again. A successful check can apply the approval, never the delivery itself.
+- If the host cannot verify replies and no authenticated channel is available, leave the decision outstanding. Separate machines do not share decisions automatically. Never copy the approval database between trust domains. Memory promotion and independent review retain their own role requirements.
 - A challenge is single use. The first accepted reply consumes it; Anchor closes the other
   channel (Slack gets a thread reply saying the request was answered elsewhere) and rejects
   late replies.
