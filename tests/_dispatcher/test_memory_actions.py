@@ -150,7 +150,7 @@ def test_task_retrieval_ignores_nonempty_store_without_material_match(tmp_path):
     append_memory(
         tmp_path, entry_type="pattern",
         content="Documentation for warehouse partition sizing.",
-        tags=["analytics"], related_files=["src/warehouse/**"],
+        tags=["analytics", "documentation"], related_files=["src/warehouse/**"],
         project="project:test", db_path=str(db),
     )
     state = _state(tmp_path)

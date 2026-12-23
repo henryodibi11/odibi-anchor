@@ -321,7 +321,9 @@ def test_qualified_candidate_is_frozen_but_readback_remains_available(runtime):
     advance(runtime, "qualify", {
         **binding, "checks": [{**binding, "criterion_id": "duplicates", "method": "pytest",
                                "status": "satisfied", "evidence_ref": "test:1", "collector": "pytest"}],
-        "review": {**binding, "kind": "self", "reviewer": "agent:implementer",
+        "review": {**binding, "kind": "independent", "reviewer": "agent:reviewer",
+                   "reviewer_authentication": "host_assignment", "assignment_id": "review:1",
+                   "distinct_session": True, "separate_read_only_accepted_task": True,
                    "status": "satisfied", "evidence_ref": "review:1"},
     })
     with pytest.raises(WorkflowError, match="delivery freezes"):

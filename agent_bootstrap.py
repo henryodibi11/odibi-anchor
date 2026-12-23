@@ -174,11 +174,13 @@ if Path(_bootstrap.__file__).resolve() != EXPECTED_BOOTSTRAP:
 ANCHOR_HOME.mkdir(parents=True, exist_ok=True)
 _project = importlib.import_module("odibi_anchor._dispatcher._project")
 _explicit_project = os.environ.get("ANCHOR_PROJECT_ID")
+_explicit_target = os.environ.get("ANCHOR_PROJECT_ROOT")
 _route_binding = None
-if _explicit_project is not None:
+if _explicit_project is not None or _explicit_target is not None:
     _route_binding = _project.resolve_route_binding(
         ANCHOR_HOME,
         project=_explicit_project,
+        target_hint=_explicit_target,
         runtime_instance_id=os.environ.get("ANCHOR_RUNTIME_INSTANCE_ID") or f"agent:{uuid.uuid4()}",
     )
 else:
@@ -191,22 +193,12 @@ else:
     except FileNotFoundError:
         # A source checkout with no matching registry entry retains the
         # documented interactive selector/external-root compatibility path.
-        _route_binding = None
-_active_project = (
-    None
-    if _route_binding is not None
-    else _project.resolve_active_project(ANCHOR_HOME, None)
-)
-_requested_target = None if (_route_binding is not None or _active_project) else str(ANCHOR_REPO)
-_target_hint = (
-    Path(_route_binding.target_root).resolve(strict=False)
-    if _route_binding is not None
-    else (
-        Path(_active_project["target_root"]).resolve(strict=False)
-        if _active_project is not None
-        else ANCHOR_REPO
-    )
-)
+        _route_binding = _project.resolve_route_binding(
+            ANCHOR_HOME, allow_legacy_selector=True,
+            runtime_instance_id=os.environ.get("ANCHOR_RUNTIME_INSTANCE_ID") or f"agent:{uuid.uuid4()}",
+        )
+_requested_target = None if _route_binding is not None else str(ANCHOR_REPO)
+_target_hint = Path(_route_binding.target_root).resolve(strict=False) if _route_binding else ANCHOR_REPO
 _repository_provider = globals().get("ANCHOR_REPOSITORY_PROVIDER")
 _auto_repository_target = None
 if _repository_provider is not None:

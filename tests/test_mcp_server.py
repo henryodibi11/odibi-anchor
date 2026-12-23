@@ -1917,6 +1917,9 @@ class TestGatewayCompatibility:
 
         monkeypatch.setattr(mcp_server, "_boot", lambda: fail)
         result = json.loads(mcp_server.anchor_execute("memory", response_version=2))
+        with pytest.raises(mcp_server.ToolError) as refusal:
+            mcp_server.anchor_execute("memory")
+        assert json.loads(str(refusal.value)) == result
 
         assert result["ok"] is False
         assert result["error"]["error_code"] == "memory_candidate_not_promoted"

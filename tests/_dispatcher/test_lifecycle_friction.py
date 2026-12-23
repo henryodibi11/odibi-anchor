@@ -47,7 +47,7 @@ def _git(target: Path, *args: str) -> str:
 def lifecycle(tmp_path, monkeypatch):
     """A git target with 18 modules and a factory for workflow-bound producers."""
     from odibi_anchor._dispatcher._project import project_action
-    from odibi_anchor.bootstrap import init
+    from odibi_anchor.bootstrap import init, init_host
 
     home, target = tmp_path / "home", tmp_path / "target"
     home.mkdir()
@@ -63,12 +63,12 @@ def lifecycle(tmp_path, monkeypatch):
     monkeypatch.setenv("ANCHOR_MEMORY_DB", str(home / "memory.db"))
     monkeypatch.setenv("ANCHOR_TRUST_DOMAIN", "personal")
     project_action(home, "create", name="alpha", target=target, output_format="dict")
-    anchor, _, _ = init(root=str(target), project="alpha", output_format="dict")
+    anchor, _, _, host = init_host(root=str(target), project="alpha", output_format="dict")
 
     def restart():
         return init(root=str(target), project="alpha", output_format="dict")[0]
 
-    def producer(planned, *, risk="medium", task_risk=None, criteria_targets=("test_pkg.py",)):
+    def producer(planned, *, risk="medium", task_risk=None, criteria_targets=("test_pkg.py",), baseline=None):
         anchor("orient", output_format="dict")
         anchor("new_session", name="plan", inline=True, output_format="dict")
         anchor("task", "Plan module change", goal="Change module values", mode="analysis",
@@ -82,6 +82,8 @@ def lifecycle(tmp_path, monkeypatch):
                 "reconciliation": {"requirements": [], "reason": "Disposable fixture"},
                 "criteria": [{"id": "ok", "expected": "Fixture tests pass", "method": "pytest",
                               "test_targets": list(criteria_targets)}]}
+        if baseline:
+            plan["criteria"][0]["baseline"] = baseline
         draft = anchor("workflow", "create", plan=plan, request_id="draft", output_format="dict")["state"]
         anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")
         anchor("new_session", name="produce", inline=True, output_format="dict")
@@ -93,7 +95,7 @@ def lifecycle(tmp_path, monkeypatch):
                       acceptance_criteria=["Fixture tests pass"], output_format="dict")
         return draft, task
 
-    return SimpleNamespace(anchor=anchor, target=target, home=home, paths=paths,
+    return SimpleNamespace(anchor=anchor, target=target, home=home, paths=paths, host=host,
                            producer=producer, restart=restart)
 
 
@@ -327,9 +329,10 @@ def test_task_accepts_one_prose_scope(lifecycle):
 
 # ── Items 9, 10, 13, 17: delivery timeout, retained results, measurement diagnostics ──
 
-def _implemented(lifecycle, criteria_targets=("test_pkg.py",)):
+def _implemented(lifecycle, criteria_targets=("test_pkg.py",), baseline=None):
     anchor = lifecycle.anchor
-    lifecycle.producer(lifecycle.paths[:1], criteria_targets=criteria_targets)
+    lifecycle.producer(lifecycle.paths[:1], criteria_targets=criteria_targets, baseline=baseline)
+    lifecycle.host.issue(role="coordinator", principal="producer-agent")
     advance(anchor, "accept_plan")
     anchor("known_bad", changed_files=lifecycle.paths[:1], output_format="dict")
     (lifecycle.target / lifecycle.paths[0]).write_text("VALUE = 2\n")
@@ -337,6 +340,24 @@ def _implemented(lifecycle, criteria_targets=("test_pkg.py",)):
     _git(lifecycle.target, "add", ".")
     _git(lifecycle.target, "commit", "-m", "candidate")
     return advance(anchor, "implemented")
+
+
+@pytest.mark.parametrize("strategy,expected,satisfied", [
+    ("regression", "== 2", True), ("regression", "> 0", False),
+    ("preserved", "> 0", True), ("preserved", "== 2", False),
+])
+def test_declared_comparison_runs_against_admitted_revision(lifecycle, strategy, expected, satisfied):
+    (lifecycle.target / "test_pkg.py").write_text(
+        f"from pkg.mod_00 import VALUE\ndef test_value():\n    assert VALUE {expected}\n"
+    )
+    _git(lifecycle.target, "commit", "-am", "control")
+    head = _git(lifecycle.target, "rev-parse", "HEAD").strip()
+    targets = ["test_pkg.py::test_value"]
+    _implemented(lifecycle, targets, baseline=strategy)
+    result = lifecycle.anchor("test", target=targets, workflow_criterion="ok")
+    assert result["baseline"]["head"] == head
+    assert result["baseline"]["satisfied"] is satisfied
+    assert result["workflow_measurement"]["status"] == ("satisfied" if satisfied else "failed")
 
 
 def test_rejected_measurement_is_not_executed_evidence(lifecycle):
@@ -415,20 +436,132 @@ def test_replayed_measurement_must_match_the_workflow_record(lifecycle):
     assert caught.value.error_code == "test_request_id_conflict"
 
 
+def _review_candidate(anchor, workflow_id):
+    anchor("new_session", name="independent_review", inline=True)
+    task = anchor("task", "Review module change", goal="Check candidate", mode="review", risk="medium",
+                  trust_domain="personal", workflow_id=workflow_id, acceptance_criteria=["Inspect module values"])
+    anchor("skill_loaded", "code-comprehension")
+    return task["task_window_id"]
+
+
+def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
+    from odibi_anchor.bootstrap import init_host
+
+    anchor = lifecycle.anchor
+    state = _implemented(lifecycle)
+    window = state["candidate"]["producer"]
+    lifecycle.host.revoke()
+    receipt = {"call_id": "capture", "parent": "coordinator", "child": "replacement-agent",
+               "project_id": "alpha", "task_window_id": window, "action": "workflow", "command": "implemented",
+               "kind": "production", "kwargs": {"expected_generation": state["generation"], "request_id": "capture"}}
+    for bad in ({"project_id": "beta"}, {"task_window_id": "another"}, {"kind": "review"},
+                {"child": "coordinator"}, {"command": "approve"}):
+        with pytest.raises(ValueError):
+            lifecycle.host.dispatch_child(call_id="capture", consume={"capture": receipt | bad}.pop)
+        assert lifecycle.host.current() is None
+    production = {**receipt, "children": ["replacement-agent", "second-writer"]}
+    captured = lifecycle.host.dispatch_child(call_id="capture", consume={"capture": production}.pop)["state"]
+    assert captured["candidate_assignment"]["assurance"] == "same_account_child_session"
+    assert "second-writer" in captured["producer_principals"]
+    assert lifecycle.host.current() is None
+
+    def resume():
+        client = lifecycle.restart()
+        client("orient")
+        rebound = client("task_rebind", task_window_id=window)
+        assert rebound["task_window_id"] == window
+        return client
+
+    anchor("preflight")
+    anchor = resume()
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor = resume()
+    monkeypatch.setenv("ANCHOR_ROLE", "reviewer")
+    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
+        advance(anchor, "review", findings=[])
+    anchor("review")
+    anchor = resume()
+    assert anchor("gate")["envelope"]["outcome"] in {"succeeded", "succeeded_with_warnings"}
+    anchor = resume()
+    result = anchor("learning", "assess", outcome="nothing_reusable_learned")
+    assert result["terminal_task_record"]["record"]["terminal"]["status"] == "completed"
+    workflow_id = state["workflow_id"]
+    pending = anchor("workflow", "check_claim", workflow_id=workflow_id)
+    assert pending["producer_closed"] and pending["tests_passed"]
+    assert pending["pending"] == ["independent_review", "qualification", "owner_approval"]
+    assert not pending["done"]
+    anchor, _, _, host = init_host(root=str(lifecycle.target), project="alpha", output_format="dict")
+    anchor("orient")
+    review_window = _review_candidate(anchor, workflow_id)
+    host.issue(role="reviewer", principal="producer-agent")
+    with pytest.raises(RuntimeError, match="separate read-only reviewer"):
+        advance(anchor, "review", findings=[])
+    host.issue(role="reviewer", principal="replacement-agent")
+    with pytest.raises(RuntimeError, match="separate read-only reviewer"):
+        advance(anchor, "review", findings=[])
+    host.issue(role="reviewer", principal="second-writer")
+    with pytest.raises(RuntimeError, match="separate read-only reviewer"):
+        advance(anchor, "review", findings=[])
+    host.issue(role="reviewer", principal="review-agent")
+    host.revoke()
+    with pytest.raises(RuntimeError, match="host-assigned reviewer"):
+        advance(anchor, "review", findings=[])
+    ledger = {"review": {**receipt, "call_id": "review", "child": "review-agent", "kind": "review",
+                         "task_window_id": review_window, "command": "review", "kwargs": {
+                             "expected_generation": pending["generation"], "request_id": "review", "findings": []}}}
+    from odibi_anchor.codebase._workflow import digest
+    expected = digest(ledger["review"])
+    reviewed = host.dispatch_child(call_id="review", consume=ledger.pop)["state"]["review_result"]
+    assert reviewed["assurance"] == "same_account_child_session" and reviewed["receipt_sha256"] == expected
+    assert not ledger and host.current() is None
+    assert advance(anchor, "qualify")["progress"] == "qualified"
+    ready = anchor("workflow", "check_claim", workflow_id=workflow_id)
+    assert ready["done"] and ready["pending"] == ["owner_approval"]
+    assert not ready["delivery_authorized"]
+    anchor("learning", "assess", outcome="nothing_reusable_learned")
+    assert host.current() is None
+    anchor("new_session", name="backlog", inline=True)
+    anchor("task", "Inspect the next module", goal="Locate the next change", mode="analysis",
+           risk="low", rigor="direct", trust_domain="personal", acceptance_criteria=["Locate module"])
+    assert anchor("workflow", "check_claim", workflow_id=workflow_id)["pending"] == ["owner_approval"]
+    (lifecycle.target / lifecycle.paths[0]).write_text("VALUE = 4\n")
+    stale = anchor("workflow", "check_claim", workflow_id=workflow_id)
+    assert not stale["done"] and not stale["candidate_current"]
+
+
+def test_rebind_invalidates_checks_on_candidate_drift(lifecycle):
+    anchor = lifecycle.anchor
+    _implemented(lifecycle)
+    anchor("preflight")
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor("review")
+    (lifecycle.target / lifecycle.paths[0]).write_text("VALUE = 3\n")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    restored = anchor("task_rebind")["continuity"]
+    assert not restored["restored"].get("verification")
+    assert any(item["kind"] == "verification" for item in restored["not_restored"])
+
+
 def test_delivery_timeout_minutes_is_bounded_and_forwarded(lifecycle, monkeypatch):
     """v0.3.24 rejected timeout_minutes on the workflow action (fixed 5-minute window)."""
-    from odibi_anchor import human_input, human_input_owner
+    from odibi_anchor.bootstrap import init_host
 
     anchor = lifecycle.anchor
     _git(lifecycle.target, "remote", "add", "origin", "https://github.com/acme/app.git")
-    _implemented(lifecycle)
+    state = _implemented(lifecycle)
     anchor("test", target=["test_pkg.py"], workflow_criterion="ok", output_format="dict")
-    advance(anchor, "review", findings=[])
     anchor("preflight", output_format="dict")
     anchor("review", output_format="dict")
     anchor("gate", output_format="dict")
     anchor("learning", "assess", outcome="nothing_reusable_learned",
            notes="Negative paths in this fixture are deliberate.", output_format="dict")
+    anchor, _, _, host = init_host(root=str(lifecycle.target), project="alpha", output_format="dict")
+    from odibi_anchor import human_input, human_input_owner
+    anchor("orient")
+    _review_candidate(anchor, state["workflow_id"])
+    host.issue(role="reviewer", principal="review-agent")
+    advance(anchor, "review", findings=[])
     assert advance(anchor, "qualify")["progress"] == "qualified"
     prepared = anchor("workflow", "prepare_delivery", output_format="dict")
     calls = []

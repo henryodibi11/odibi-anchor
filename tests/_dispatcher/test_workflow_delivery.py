@@ -83,7 +83,7 @@ def test_prepare_is_not_authority_and_exposes_exact_review_limit(delivery):
     assert subject["qualification_sha256"] == delivery.w.digest(delivery.workflow["qualification"])
     assert subject["destination"] == {"kind": "managed_artifacts"}
     assert subject["review_assurance"] == "separate_read_only_accepted_task"
-    assert subject["reviewer_authentication"] == "none"
+    assert subject["reviewer_authentication"] == "host_assignment"
     with pytest.raises(delivery.d.WorkflowError, match="retained approval"):
         delivery.d.observe_destination(delivery.db, **delivery.args)
 

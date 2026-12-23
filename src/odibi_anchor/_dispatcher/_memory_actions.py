@@ -929,7 +929,7 @@ def build_task_memory_context(
         # Ranking alone is not selection authority. Generic one-token overlap
         # must not create disposition obligations for an unrelated task.
         if not (
-            matched_files or matched_tags or task_type_match
+            matched_files or matched_tags
             or len(matched_query_terms) >= 2
         ):
             continue

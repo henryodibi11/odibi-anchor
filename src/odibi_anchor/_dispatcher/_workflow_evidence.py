@@ -376,6 +376,7 @@ def collect_candidate(path: str | Path, *, session_state: Any,
             kind = "git"
             snapshot = {"head_sha": scope.head_sha, "branch": scope.branch,
                         "target_sha": scope.target_sha,
+                        "clean_head": not (scope.staged_paths or scope.unstaged_paths or scope.untracked_paths),
                         "index_fingerprint": provenance["index_fingerprint"],
                         "worktree_fingerprint": provenance["worktree_fingerprint"],
                         "changed_paths": list(scope.changed_paths)}
@@ -432,6 +433,8 @@ def _criterion_problems(plan: dict[str, Any]):
             continue
         method = criterion.get("method")
         label = f"criteria[{index}]"
+        if "baseline" in criterion and method != "pytest":
+            yield "missing_evidence", f"{label}: baseline comparison requires a pytest criterion"
         if (method in {"pytest", "command"} and "environment" in criterion
                 and not (isinstance(criterion["environment"], str)
                          and _ENVIRONMENT_NAME.fullmatch(criterion["environment"]))):
@@ -439,6 +442,13 @@ def _criterion_problems(plan: dict[str, Any]):
                                        "(letters, digits, '.', '_' or '-')")
         if method == "pytest":
             targets = criterion.get("test_targets")
+            if "baseline" in criterion and (
+                criterion["baseline"] not in ("regression", "preserved") or mode != "source_change"
+                or not isinstance(targets, list) or len(targets) != 1 or not isinstance(targets[0], str)
+                or not re.fullmatch(r"(?:[^:/\\]+/)*(?:test_[^:/\\]+|[^:/\\]+_test)\.py::[^/\\]+", targets[0])
+                or criterion.get("expected_xfailed", 0) != 0
+            ):
+                yield "missing_evidence", f"{label}: baseline requires regression or preserved and one exact source pytest node"
             if (not isinstance(targets, list) or not targets
                     or any(not isinstance(t, str) or not t.strip() for t in targets)):
                 yield "missing_evidence", f"{label}: pytest criterion requires explicit test_targets"
@@ -712,6 +722,65 @@ def collect_command_measurement(*, state: dict[str, Any], before: dict[str, Any]
             "environment_sha256": digest(environment), "evidence_ref": digest(result), "result": result}
 
 
+def check_claim(path, *, session_state, workflow_id):
+    """Observe the current subject and receipts without requesting approval or advancing work."""
+    owner = workflow_owner(session_state)
+    state = read_workflow(path, owner=owner, workflow_id=workflow_id)
+    candidate = state.get("candidate")
+    qualification = state.get("qualification") or {}
+    review = state.get("review_result") or {}
+    current = False
+    terminal = None
+    if candidate:
+        try:
+            current = candidate == collect_candidate(path, session_state=session_state, workflow_id=workflow_id)
+        except WorkflowError as exc:
+            if exc.code not in {"stale_evidence", "out_of_scope", "unavailable"}:
+                raise
+        try:
+            terminal = producer_completion(path, session_state=session_state, producer=candidate["producer"])
+        except WorkflowError as exc:
+            if exc.code != "missing_evidence":
+                raise
+    subject = digest(candidate) if candidate else None
+    tests = [c for c in state["plan"]["criteria"] if c["method"] in {"pytest", "command"}]
+    checks = state.get("measurements", {})
+
+    def matches(receipt):
+        return (current and receipt.get("status") == "satisfied" and receipt.get("candidate_sha256") == subject
+                and receipt.get("plan_sha256") == state["plan_sha256"] and bool(receipt.get("evidence_ref")))
+
+    passed = bool(tests) and all(
+        matches(check := checks.get(c["id"], {})) and check["method"] == c["method"]
+        and check.get("environment_sha256") == digest(runtime_environment(c.get("environment")))
+        and check.get("evidence_ref") == digest(check.get("result")) for c in tests
+    )
+    reviewed = bool(matches(review) and review.get("kind") == "independent" and review.get("distinct_session")
+                    and review.get("separate_read_only_accepted_task") and review.get("reviewer_principal")
+                    and review.get("reviewer_authentication") == "host_assignment" and review.get("assignment_id")
+                    and review.get("evidence_ref") == digest(review.get("findings")))
+    qualified = bool(terminal and qualification.get("producer_terminal_record_sha256") == terminal
+                     and qualification.get("candidate_sha256") == subject and qualification.get("review") == review)
+    needs_tests = state["plan"]["execution_mode"] == "source_change" or bool(tests)
+    required = {"candidate": current, "tests": passed or not needs_tests, "producer_closure": bool(terminal),
+                "independent_review": reviewed, "qualification": qualified}
+    if candidate and candidate["kind"] == "git":
+        required["clean_head"] = candidate["snapshot"].get("clean_head") is True
+    pending = [key for key, satisfied in required.items() if not satisfied]
+    done = not pending and state["status"] in {"active", "completed"}
+    if not state.get("approval"):
+        pending.append("owner_approval")
+    if read_workflow(path, owner=owner, workflow_id=workflow_id)["generation"] != state["generation"]:
+        raise WorkflowError("conflict", "workflow changed during claim verification; refresh")
+    return {"kind": "workflow_claim", "authority": "projection", "project_id": owner["project_id"],
+            "workflow_id": workflow_id, "generation": state["generation"], "candidate_sha256": subject,
+            "head": (candidate or {}).get("snapshot", {}).get("head_sha"), "candidate_current": current,
+            "tests_passed": passed, "producer_closed": bool(terminal), "independent_review": reviewed,
+            "done": done, "pending": pending, "owner_approval_recorded": bool(state.get("approval")),
+            "delivery_authorized": done and state["progress"] == "approved_for_delivery" and bool(state.get("approval")),
+            "delivery_verified": state["status"] == "completed", "destination_mutation_authorized": False}
+
+
 def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
                      expected_generation: int, request_id: str,
                      public_request: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -727,10 +796,17 @@ def qualify_recorded(path: str | Path, *, session_state: Any, workflow_id: str,
     review = state.get("review_result")
     if not review:
         raise WorkflowError("review_required", "no retained review evidence")
+    if (review.get("reviewer_authentication") != "host_assignment" or not review.get("assignment_id")
+            or review.get("kind") != "independent" or not review.get("distinct_session")):
+        raise WorkflowError("review_required", "qualification requires a host-assigned independent reviewer")
     criteria = {criterion["id"]: criterion for criterion in state["plan"]["criteria"]}
     measurements = state.get("measurements", {})
     environments = {}
     for check in measurements.values():
+        strategy = criteria[check["criterion_id"]].get("baseline")
+        if strategy and (check.get("baseline", {}).get("strategy") != strategy
+                         or check["baseline"].get("satisfied") is not True):
+            raise WorkflowError("missing_evidence", "required baseline comparison is absent or failed")
         if check["method"] in {"pytest", "command"}:
             name = criteria[check["criterion_id"]].get("environment")
             if name not in environments:

@@ -102,6 +102,18 @@ def test_canonical_handoff_is_self_contained_content_addressed_and_persistent(tm
     assert result["content_sha256"] == "sha256:" + hashlib.sha256(artifact_bytes).hexdigest()
 
 
+def test_resume_checks_the_latest_handoff_without_granting_authority(tmp_path):
+    from odibi_anchor._dispatcher._canonical_handoff import latest_handoff
+
+    state, binding = _authority(tmp_path)
+    result = canonical_handoff(state, binding)
+    latest = latest_handoff(state, binding, memory_db=None)
+    assert latest["status"] == "verified" and latest["authority_granted"] is False
+    assert latest["content_sha256"] == result["content_sha256"]
+    Path(result["artifact_path"]).write_bytes(b"{}")
+    assert latest_handoff(state, binding, memory_db=None)["status"] == "invalid"
+
+
 def test_missing_business_reason_remains_explicit_not_fabricated(tmp_path):
     state, binding = _authority(tmp_path)
     state.task_handoff_context["background"] = {"summary": None}

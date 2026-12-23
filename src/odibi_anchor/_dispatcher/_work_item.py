@@ -116,7 +116,12 @@ def _directory(artifact_root: str | Path) -> Path:
 
 
 def _path(artifact_root: str | Path, work_item_id: str) -> Path:
-    value = str(work_item_id).strip().upper()
+    value = str(work_item_id).strip()
+    if ":" in value:
+        project, value = value.split(":", 1)
+        if project != Path(artifact_root).name:
+            raise ValueError("work item belongs to another project")
+    value = value.upper()
     if re.fullmatch(r"WI-\d{4}-\d{4}", value) is None:
         raise ValueError("work item ID must match WI-YYYY-NNNN")
     return _directory(artifact_root) / f"{value}.md"
@@ -484,6 +489,7 @@ def _context(item: dict[str, Any], path: Path, **extra: Any) -> dict[str, Any]:
     result = {
         **observation(path.parent.parent, path),
         "kind": "work_item_context",
+        "qualified_work_item_id": f"{path.parent.parent.name}:{item['work_item_id']}",
         "revision": item["revision"],
         "work_item_id": item["work_item_id"],
         "title": item["title"],
@@ -590,6 +596,7 @@ def work_item_action(
     output_format: str = "markdown",
     renderer: Callable[[str, dict[str, Any]], str] | None = None,
     _task_window_id: str | None = None,
+    _assignment: Any = None,
     expected_sha256: str | None = None,
     expected_revision: int | None = None,
     write_version: int = 1,
@@ -658,7 +665,7 @@ def work_item_action(
             raise ValueError("review_batch takes reviews=[{work_item_id, ...}], not a work item ID")
         if write_version != 2 or expected_sha256 is not None or expected_revision is not None:
             raise ValueError("review_batch requires write_version=2 and binds each item through its expected_subject")
-        result = _review_batch(artifact_root, changes, allow_destructive=allow_destructive)
+        result = _review_batch(artifact_root, changes, allow_destructive=allow_destructive, assignment=_assignment)
     elif command == "check_plan" and item_id is None:
         result = _check_plan(artifact_root, changes)
     elif command == "create":
@@ -782,6 +789,8 @@ def work_item_action(
             if expected != _fingerprint(record):
                 raise ValueError("expected fingerprint does not match current draft")
             approver = _one_line(changes.get("approver"), "approver", required=True)
+            if _assignment and approver != _assignment.principal:
+                raise ValueError("approver must match the host principal")
             source = _one_line(changes.get("source"), "source", required=True)
             approval = {
                 "approval_id": "WIA-" + uuid4().hex,
@@ -801,7 +810,7 @@ def work_item_action(
                 candidate, path, approval=approval, approval_id=approval["approval_id"], write_performed=True
             )
         elif command == "review":
-            result = _review(record, path, changes, expected_sha256=before["content_sha256"])
+            result = _review(record, path, changes, expected_sha256=before["content_sha256"], assignment=_assignment)
         elif command == "amend":
             result = _amend(record, path, Path(artifact_root), changes, task_window_id=_task_window_id,
                             expected_sha256=before["content_sha256"])
@@ -1039,8 +1048,9 @@ def _findings(value: Any) -> list[dict[str, str]]:
     return result
 
 
-def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expected_sha256: str) -> dict[str, Any]:
-    review = _validated_review(record, path, values, expected_sha256=expected_sha256)
+def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expected_sha256: str,
+            assignment=None) -> dict[str, Any]:
+    review = _validated_review(record, path, values, expected_sha256=expected_sha256, assignment=assignment)
     candidate = deepcopy(record)
     candidate["reviews"].append(review)
     _revise(candidate, f"Review recorded: {review['angle']} {review['verdict']}")
@@ -1049,7 +1059,7 @@ def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expec
 
 
 def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any], *,
-                      expected_sha256: str) -> dict[str, Any]:
+                      expected_sha256: str, assignment=None) -> dict[str, Any]:
     """Validate one plan review against the item's current subject and build its record."""
     _reject_unknown(values, {"angle", "verdict", "findings", "reviewer_ref", "expected_fingerprint",
                              "subject_type", "expected_subject"}, "review")
@@ -1063,6 +1073,8 @@ def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any]
         raise ValueError("verdict must be approve, changes_requested, or reject")
     findings = _findings(values.get("findings", []))
     reviewer_ref = _one_line(values.get("reviewer_ref"), "reviewer_ref", required=True)
+    if assignment and reviewer_ref != assignment.principal:
+        raise ValueError("reviewer_ref must match the host principal")
     expected = _string(values.get("expected_fingerprint"), "expected_fingerprint", required=True)
     if expected != _fingerprint(record):
         raise ValueError("expected fingerprint does not match the current work item")
@@ -1082,7 +1094,8 @@ def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any]
         "fingerprint": expected,
         "subject_type": "plan",
         "subject": subject,
-        "reviewer_authentication": "none",
+        "reviewer_authentication": "host_assignment" if assignment else "none",
+        **(assignment.provenance() if assignment else {}),
         "recorded_at": _now(),
     }
 
@@ -1094,13 +1107,15 @@ _BATCH_ENTRY_FIELDS = frozenset({"work_item_id", "angle", "verdict", "findings",
 
 def _same_review(saved: dict[str, Any], review: dict[str, Any]) -> bool:
     """The same reviewer's identical verdict on the same bound subject."""
-    return (saved.get("reviewer_ref") == review["reviewer_ref"] and saved.get("angle") == review["angle"]
+    return (saved.get("reviewer_authentication") == review["reviewer_authentication"]
+            and saved.get("reviewer_ref") == review["reviewer_ref"] and saved.get("angle") == review["angle"]
             and saved.get("verdict") == review["verdict"] and saved.get("findings") == review["findings"]
             and saved.get("fingerprint") == review["fingerprint"] and saved.get("subject_type", "plan") == "plan"
             and (saved.get("subject") or {}).get("binding_sha256") == review["subject"]["binding_sha256"])
 
 
-def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_destructive: bool) -> dict[str, Any]:
+def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_destructive: bool,
+                  assignment=None) -> dict[str, Any]:
     """Record several completed, subject-bound plan reviews in one call.
 
     Every entry is validated against its item's current subject before any file is
@@ -1149,7 +1164,8 @@ def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_de
             plan = plans[item_id]
             fields = {k: v for k, v in entry.items() if k != "work_item_id"}
             # The single-review validator, without its write: identical checks and record shape.
-            review = _validated_review(plan["record"], plan["path"], fields, expected_sha256=plan["sha256"])
+            review = _validated_review(plan["record"], plan["path"], fields, expected_sha256=plan["sha256"],
+                                       assignment=assignment)
             prepared.append({"index": index, "work_item_id": item_id, "review": review})
         except (ValueError, OSError) as exc:
             problems.append(f"reviews[{index}]: {exc}")
@@ -1376,7 +1392,8 @@ def _plan_readiness_problems(
                     f"{work_item_id}: {label} verdict is {review.get('verdict')} "
                     "with no later approving review from the same angle"
                 )
-        angles = {review.get("angle") for review in current if review.get("verdict") == "approve"}
+        angles = {review.get("angle") for review in current if review.get("verdict") == "approve"
+                  and review.get("reviewer_authentication") == "host_assignment" and review.get("assignment_id")}
         if len(angles) < required:
             stale = len(record["reviews"]) - len(current)
             problems.append(
@@ -1463,7 +1480,7 @@ def _check_plan(artifact_root: str | Path, values: dict[str, Any]) -> dict[str, 
                 subject = _review_subject(record, path)
                 if subject["content_sha256"] != hashes[item_id]:
                     raise ValueError("saved work item changed during readiness inspection")
-                subjects.append({"work_item_id": item_id, **subject})
+                subjects.append({"work_item_id": item_id, "qualified_work_item_id": f"{path.parent.parent.name}:{item_id}", **subject})
             except (OSError, ValueError) as exc:
                 problems.append(f"{item_id}: linked specification unavailable: {exc}")
     spec = None
@@ -1480,6 +1497,9 @@ def _check_plan(artifact_root: str | Path, values: dict[str, Any]) -> dict[str, 
                                 or subject["spec"]["name"] != spec["name"]):
             problems.append(f"{subject['work_item_id']}: linked specification requires the same exact spec approval binding")
     return {"kind": "work_item_plan_readiness", "readiness_version": version,
+            "required_records": {"approving_review_angles": _PLAN_RIGOR[rigor][0],
+                                 "adversarial_review": _PLAN_RIGOR[rigor][1],
+                                 "reviewer_authentication": "host_assignment", "owner_receipt_for_approval": True},
             "schema_valid": len(content) == len(ids), "rigor": rigor, "content": content, "subjects": subjects,
             "spec": spec, "approval_ready": not problems, "problems": problems,
             "content_addressed_for_review": len(content) == len(ids) and all(x["content_addressed_for_review"] for x in content.values()),
@@ -1560,7 +1580,7 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
     from odibi_anchor.owner_approval import request_owner_approval
 
     prompt = (
-        f"Approve the plan of {len(ids)} work item(s) ({', '.join(ids)}) at {rigor} rigor"
+        f"Approve the plan of {len(ids)} work item(s) ({', '.join(s['qualified_work_item_id'] for s in readiness['subjects'])}) at {rigor} rigor"
         + (f" with spec {spec['name']}" if spec else "") + "."
     )
     if open_minor_findings:

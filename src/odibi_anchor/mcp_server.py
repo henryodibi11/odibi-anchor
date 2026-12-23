@@ -61,6 +61,7 @@ mcp = FastMCP("odibi-anchor")
 _CW = None
 _ROOT = None
 _ROUTE_BINDING = None
+_HOST_ADAPTER = None
 _GATEWAY_LOCK = threading.RLock()
 
 _TELEMETRY_STAGES = (
@@ -186,7 +187,7 @@ def _initialize_dispatcher(*, reset: bool) -> Any:
     _ROOT = None
     _table_cache.clear()
 
-    from odibi_anchor.bootstrap import init
+    from odibi_anchor.bootstrap import init, init_host
 
     project_root = os.environ.get("ANCHOR_PROJECT_ROOT")
     boot_environment = resolve_boot_environment()
@@ -217,10 +218,11 @@ def _initialize_dispatcher(*, reset: bool) -> Any:
         os.environ.update(validated_environment)
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            candidate_cw, candidate_root, _ = init(
-                route_binding=_ROUTE_BINDING,
-                output_format="dict",
-            )
+            if _HOST_ADAPTER is None:
+                candidate_cw, candidate_root, _ = init(route_binding=_ROUTE_BINDING, output_format="dict")
+            else:
+                dispatcher, candidate_root, _, host = init_host(route_binding=_ROUTE_BINDING, output_format="dict")
+                candidate_cw = _HOST_ADAPTER(dispatcher, host, _ROUTE_BINDING)
         if installed_bootstrap is not None:
             runtime = candidate_cw("status", output_format="dict")["runtime"]
             from odibi_anchor._dispatcher._boot import _ENV as effective_environment
@@ -723,7 +725,13 @@ def anchor_execute(
                     except Exception as exc:
                         envelope = {"ok": False, "error": error_information(exc)}
                 return _fmt(envelope)
-            result = anchor(request.action, *request.args, **request.kwargs)
+            try:
+                result = anchor(request.action, *request.args, **request.kwargs)
+            except Exception as exc:
+                error = error_information(exc)
+                if "error_code" not in error and "next_operation" not in error:
+                    raise
+                raise ToolError(_fmt({"ok": False, "error": error})) from exc
             return _fmt(_prepare_response(request.action, result, response_detail))
         finally:
             _close_memory_connections()
@@ -921,6 +929,8 @@ def _forward(action: str, arg0: str, fields: dict[str, Any]) -> str:
     }}
     try:
         return anchor_execute(action, args)
+    except ToolError:
+        raise
     except Exception as exc:
         # Keep legacy success bytes and MCP's error signal, but retain the same
         # redacted recovery metadata as v2 without dispatching the action again.
@@ -930,7 +940,7 @@ def _forward(action: str, arg0: str, fields: dict[str, Any]) -> str:
 @mcp.tool()
 def anchor_workflow(
     command: Literal[
-        "status", "list", "check_plan", "create", "accept_plan", "implemented", "review", "qualify",
+        "status", "list", "check_plan", "check_claim", "create", "accept_plan", "implemented", "review", "qualify",
         "check_artifact", "prepare_delivery", "request_delivery_approval",
         "prepare_revocation", "revoke_delivery", "verify_delivery", "block", "resume",
         "cancel", "replan",
@@ -1141,7 +1151,12 @@ def anchor_memory(
 
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
-if __name__ == "__main__":
+def serve(*, host_adapter=None):
+    """Start stdio. Only the embedding process can install a trusted dispatcher adapter."""
+    global _HOST_ADAPTER
+    if _CW is not None:
+        raise RuntimeError("configure the host before starting the dispatcher")
+    _HOST_ADAPTER = host_adapter
     # Boot the anchor dispatcher EAGERLY, before the stdio transport starts, and warm
     # the heavy lazy imports the data tools pull in (pandas + the table_profiler
     # tool modules). Doing these the first time INSIDE a tool handler — while
@@ -1160,3 +1175,7 @@ if __name__ == "__main__":
         except Exception:
             pass
     mcp.run()
+
+
+if __name__ == "__main__":
+    serve()

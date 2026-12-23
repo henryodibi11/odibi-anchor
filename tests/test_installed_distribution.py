@@ -1343,6 +1343,7 @@ def test_base_wheel_preserves_verified_draft_artifact_restore(tmp_path: Path) ->
           str(next(wheels.glob("odibi_anchor-*.whl"))), "pytest>=7.0"],
          environment=environment, timeout=300)
     for name in ("tests/__init__.py", "tests/conftest.py", "tests/_dispatcher/__init__.py",
+                 "tests/_dispatcher/reviewer.py",
                  "tests/_dispatcher/test_workflow_runtime.py", "tests/_dispatcher/test_workflow_restore.py"):
         destination = target / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1854,17 +1855,19 @@ def test_revision_8_structured_learning_across_installed_transports(tmp_path: Pa
             Path(os.environ["ANCHOR_HOME"]).mkdir(parents=True, exist_ok=True)
             project_action(os.environ["ANCHOR_HOME"], "create", name="A", target=os.environ["PROJECT_A"], output_format="dict")
             project_action(os.environ["ANCHOR_HOME"], "create", name="B", target=os.environ["PROJECT_B"], output_format="dict")
-            with contextlib.redirect_stdout(io.StringIO()): anchor, _, _ = init(root=os.environ["TARGET"], output_format="dict")
+            try:
+                init(root=os.environ["TARGET"], output_format="dict")
+            except FileNotFoundError as exc:
+                assert "No managed project target matches" in str(exc)
+            else:
+                raise AssertionError("unregistered target inherited a remembered project")
+            os.environ["ANCHOR_PROJECT_ROOT"] = os.environ["PROJECT_A"]
+            with contextlib.redirect_stdout(io.StringIO()): anchor, _, _ = init(output_format="dict")
             def call(action, args):
                 args=dict(args); positional=[args.pop("arg0")] if "arg0" in args else []
                 if "arg1" in args: positional.append(args.pop("arg1"))
                 return anchor(action, *positional, **args, output_format="dict")
-            for action in ("status","memory","audit_history","orient"): call(action,{})
-            call("new_session",{"name":"routing","inline":True}); task=call("task",dict(TASK))
-            for skill in task["required_skills"]:
-                if skill["path"] != "n/a": call("skill_loaded",{"arg0":skill["skill"]})
-            used_a=call("project",{"arg0":"use","arg1":"a"})
-            with contextlib.redirect_stdout(io.StringIO()): anchor, _, _ = init(root=os.environ["PROJECT_A"], output_format="dict")
+            used_a=call("project",{"arg0":"status"})
             for action in ("status","memory","audit_history","orient"): call(action,{})
             call("new_session",{"name":"routing_a","inline":True}); task=call("task",dict(TASK))
             for skill in task["required_skills"]:
@@ -1879,8 +1882,9 @@ def test_revision_8_structured_learning_across_installed_transports(tmp_path: Pa
                 "evidence":[{"reference_type":"test","reference":"tests/test_installed_distribution.py"}]})["item"]
             call("learning", {"arg0":"assess", "outcome":"observations_recorded",
                               "observation_ids":[item["item_id"]]})
-            used_b=call("project",{"arg0":"use","arg1":"b"})
+            os.environ["ANCHOR_PROJECT_ROOT"] = os.environ["PROJECT_B"]
             with contextlib.redirect_stdout(io.StringIO()): anchor, _, _ = init(root=os.environ["PROJECT_B"], output_format="dict")
+            used_b=call("project",{"arg0":"status"})
             print(json.dumps({"used_a":used_a,"used_b":used_b,"status":call("project",{}),
                 "item":item, "shown":call("learning", {"arg0":"show","item_id":item["item_id"]}),
                 "project_a":call("learning", {"arg0":"list","applicability_project":"project:A"}),
@@ -2055,10 +2059,11 @@ def test_revision_8_structured_learning_across_installed_transports(tmp_path: Pa
     target_bytes = {"a": _tree_hashes(project_a), "b": _tree_hashes(project_b)}
     routing_home = tmp_path / "home-routing"
     routing = run_probe("routing", routing_home)
-    assert routing["used_a"]["active_project"] == "a"
-    assert routing["used_b"]["active_project"] == routing["status"]["active_project"] == "b"
-    assert routing["used_a"]["target_root"] == str(project_a.resolve())
-    assert routing["used_b"]["target_root"] == str(project_b.resolve())
+    assert routing["used_a"]["active_project"] == "b"  # Remembered selection stays unchanged.
+    assert routing["used_a"]["dispatcher_project"] == "a"
+    assert routing["used_b"]["dispatcher_project"] == routing["status"]["dispatcher_project"] == "b"
+    assert routing["used_a"]["dispatcher_target_root"] == str(project_a.resolve())
+    assert routing["used_b"]["dispatcher_target_root"] == str(project_b.resolve())
     routing_item_id = routing["item"]["item_id"]
     assert routing["shown"]["item"]["item_id"] == routing_item_id
     assert {item["item_id"] for item in routing["project_a"]["items"]} == {routing_item_id}
@@ -2077,8 +2082,8 @@ def test_revision_8_structured_learning_across_installed_transports(tmp_path: Pa
         **environment,
         "ANCHOR_HOME": str(routing_home),
         "ANCHOR_MEMORY_DB": str(routing_home / ".agent_memory.db"),
-        "ANCHOR_PROJECT_ROOT": str(target),
-        "TARGET": str(target),
+        "ANCHOR_PROJECT_ROOT": str(project_b),
+        "TARGET": str(project_b),
         "MODE": "routing-read",
         "ITEM_ID": routing_item_id,
         "PYTHON": str(python),
@@ -3104,6 +3109,9 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             }))
             """,
         )
+        # The direct probe below exercises first-project creation in an unmanaged home.
+        lifecycle_home = audit_root / "unborn-home"
+        lifecycle_home.mkdir()
         lifecycle_results = {}
         for phase, target in (
             ("before", unborn_before_birth),
@@ -3115,7 +3123,7 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
                     cwd=target,
                     environment={
                         **environment,
-                        "ANCHOR_HOME": str(writable_home),
+                        "ANCHOR_HOME": str(lifecycle_home),
                         "TARGET": str(target),
                         "PHASE": phase,
                     },
@@ -3175,12 +3183,13 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             import sys
             from pathlib import Path
 
-            from odibi_anchor.bootstrap import init
+            from odibi_anchor.bootstrap import init_host
 
 
             def initialize(*, root=None, project=None):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    return init(root=root, project=project, output_format="dict")[0]
+                    dispatcher, _, _, host = init_host(root=root, project=project, output_format="dict")
+                    return dispatcher, host
 
 
             def prepare(anchor, name, mode="implementation"):
@@ -3218,8 +3227,9 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
 
             committed = os.environ["COMMITTED"]
             fresh = os.environ["FRESH"]
-            anchor = initialize(root=committed)
+            anchor, host = initialize(root=committed)
             prepare(anchor, "create_alpha")
+            host.issue(role="owner", principal="fixture-owner")
             alpha_created = anchor("project", "create", name="alpha", target=committed, output_format="dict")
             try:
                 anchor("status", output_format="dict")
@@ -3228,7 +3238,7 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             else:
                 raise AssertionError("retained dispatcher did not fail closed")
 
-            anchor = initialize(project="alpha")
+            anchor, host = initialize(project="alpha")
             prepare(anchor, "alpha_records")
             skills = anchor("skills", output_format="dict")
             planning = anchor("skill_loaded", "writing-specs", include_content=True, output_format="dict")
@@ -3268,12 +3278,15 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             bootstrap_source = "".join(notebook_document["cells"][2]["source"])
 
             prepare(anchor, "create_beta")
+            host.issue(role="owner", principal="fixture-owner")
             beta_created = anchor("project", "create", name="beta", target=fresh, output_format="dict")
             anchor("project", "create", name="dirty", target=os.environ["DIRTY"], output_format="dict")
+            anchor("project", "create", name="dirty-unborn", target=os.environ["DIRTY_UNBORN"], output_format="dict")
+            anchor("project", "create", name="mismatch-unborn", target=os.environ["MISMATCH_UNBORN"], output_format="dict")
             anchor("project", "create", name="unborn", target=os.environ["MCP_UNBORN"], output_format="dict")
             alpha_after_beta = anchor("status", output_format="dict")["runtime"]
 
-            anchor = initialize(project="beta")
+            anchor, host = initialize(project="beta")
             prepare(anchor, "inspect_beta", mode="analysis")
             beta_problems = anchor("problem", output_format="dict")
             beta_specs = anchor("spec", output_format="dict")
@@ -3310,6 +3323,8 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             "COMMITTED": str(committed),
             "FRESH": str(fresh),
             "DIRTY": str(dirty),
+            "DIRTY_UNBORN": str(dirty_unborn),
+            "MISMATCH_UNBORN": str(mismatch_unborn),
             "MCP_UNBORN": str(mcp_unborn),
         }
         committed_before = _git_snapshot(committed)
@@ -3737,7 +3752,8 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
                         for skill in ("writing-specs",):
                             await call("skill_loaded", {"arg0": skill})
                         tools = await call("tools")
-                        switched = await call("project", {"arg0": "use", "arg1": "beta"})
+                        switched = await call("project", {"arg0": "use", "arg1": "beta"},
+                                              response_version=2, expect_error=True)
                         status = await call("project")
                         print(json.dumps({
                             "tool_names": tool_names,
@@ -3885,9 +3901,8 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
         )
         assert mcp_switch["tool_names"] == ["anchor_execute", "anchor_help", "anchor_learning", "anchor_memory", "anchor_task", "anchor_workflow"]
         assert mcp_switch["registered"] == 11
-        assert mcp_switch["switched"]["runtime_binding_unchanged"] is True
-        assert mcp_switch["switched"]["reinitialize_required"] is False
-        assert mcp_switch["status"]["active_project"] == "beta"
+        assert mcp_switch["switched"]["error"]["error_code"] == "role_required"
+        assert mcp_switch["status"]["active_project"] == "alpha"
         assert mcp_switch["status"]["route_binding"]["project_id"] == "alpha"
 
         mcp_restart = json.loads(
@@ -3905,8 +3920,9 @@ def test_clean_wheel_runtime_contract(tmp_path: Path) -> None:
             ).stdout
         )
         assert mcp_restart["tool_names"] == ["anchor_execute", "anchor_help", "anchor_learning", "anchor_memory", "anchor_task", "anchor_workflow"]
-        assert mcp_restart["status"]["active_project"] == "beta"
-        assert Path(mcp_restart["status"]["target_root"]) == fresh.resolve()
+        assert mcp_restart["status"]["active_project"] == "alpha"
+        assert mcp_restart["status"]["dispatcher_project"] == "beta"
+        assert Path(mcp_restart["status"]["dispatcher_target_root"]) == fresh.resolve()
         assert _git_snapshot(committed) == committed_before
         assert _git_snapshot(dirty) == dirty_before
         assert _tree_hashes(fresh) == {}

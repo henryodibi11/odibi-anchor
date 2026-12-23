@@ -483,7 +483,13 @@ def run_pre_dispatch_enforcement(
     # Gate completion intentionally makes ordinary task-required calls demand
     # fresh planning. Structured-learning closure and its task-owned memory
     # bookkeeping must remain possible instead of deadlocking behind that rule.
-    if recovery_closure:
+    # Requests and readback on a closed producer's exact workflow do not start new
+    # implementation work. Each transition still validates the binding and receipts.
+    follow_up = (action == "workflow" and getattr(session_state, "terminal_status", None) == "completed"
+                 and getattr(session_state, "workflow_binding", None)
+                 and (args[0] if args else kwargs.get("command")) in {
+                     "qualify", "request_delivery_approval", "revoke_delivery", "verify_delivery"})
+    if recovery_closure or follow_up:
         decision = PreTaskDecision(False, resolution.pre_task_access, None)
         return None if compatibility_call else decision
 

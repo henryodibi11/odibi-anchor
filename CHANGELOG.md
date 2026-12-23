@@ -2,6 +2,18 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.24] - 2026-12-23
+
+### Changed
+
+- Managed dispatch binds writes to the selected project. Work items expose project-qualified IDs.
+- A trusted host must assign privileged roles. Standalone CLI and MCP clients cannot record
+  authoritative reviews or attest to owner replies. Upgrade the host adapter before rollout.
+  Child-session receipts attest to same-account host observations, not OS isolation.
+- Rebinding restores still-valid Git checks. Workflow claims distinguish closed producers,
+  independent qualification and pending delivery approval. Declared pytest comparisons can
+  check regression and preserved behavior against the admitted baseline.
+
 ## [0.4.23] - 2026-12-22
 
 ### Fixed

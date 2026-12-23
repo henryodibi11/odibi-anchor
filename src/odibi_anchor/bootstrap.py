@@ -23,6 +23,7 @@ import json
 import os
 import sys
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -76,6 +77,20 @@ _MODULE_FUNCTION_HINTS = {
 
 _RUNTIME_LOADED_REVISION = _git_revision(Path(__file__).resolve().parent)
 _RUNTIME_LOADED_FINGERPRINT = _source_fingerprint(Path(__file__).resolve().parent)
+
+
+_host_sink: ContextVar[list | None] = ContextVar("anchor_host_sink", default=None)
+
+
+def init_host(**options):
+    """Trusted embedding only: retain the issuer in the host, never in model tools."""
+    sessions = []
+    token = _host_sink.set(sessions)
+    try:
+        dispatcher, root, manifest = init(**options)
+        return dispatcher, root, manifest, sessions[0]
+    finally:
+        _host_sink.reset(token)
 
 
 def init(
@@ -169,9 +184,26 @@ def init(
         route_path_identity,
     )
 
-    if route_binding_payload is not None:
+    if route_binding_payload is None:
+        configured_project = os.environ.get("ANCHOR_PROJECT_ID")
+        configured_root = os.environ.get("ANCHOR_PROJECT_ROOT")
+        if configured_project is not None and project is not None and configured_project != project:
+            raise ValueError("project conflicts with ANCHOR_PROJECT_ID")
+        project = configured_project if configured_project is not None else project
+        # Standalone, unregistered targets have no managed namespace to select.
+        if project is not None or (Path(ANCHOR_ROOT_LOCAL) / "workspace" / "projects").is_dir():
+            if configured_root is not None and root is not None and (
+                route_path_identity(configured_root) != route_path_identity(root)
+            ):
+                raise ValueError("root conflicts with ANCHOR_PROJECT_ROOT")
+            route_binding = resolve_route_binding(
+                ANCHOR_ROOT_LOCAL, project=project, target_hint=configured_root if configured_root is not None else root,
+                runtime_instance_id=f"direct:{os.getpid()}",
+            )
+        elif root is None:
+            root = configured_root
+    else:
         route_binding = RouteBinding(**route_binding_payload)
-    if route_binding is not None:
         if project is not None and project != route_binding.project_id:
             raise ValueError("route_binding conflicts with project")
         if root is not None and route_path_identity(root) != route_path_identity(
@@ -181,13 +213,6 @@ def init(
         stale_reason = route_binding_staleness_reason(route_binding)
         if stale_reason is not None:
             raise RuntimeError(f"RouteBinding is stale: {stale_reason}")
-    elif project is not None:
-        route_binding = resolve_route_binding(
-            ANCHOR_ROOT_LOCAL,
-            project=project,
-            target_hint=root,
-            runtime_instance_id=f"direct:{os.getpid()}",
-        )
 
     # Route authority must be resolved before learning recovery. Learning debt
     # is owner-scoped and cannot be queried until boot restores an exact task.
@@ -380,6 +405,8 @@ def init(
         reset_session_state,
     )
     _SESSION_STATE.anchor_home = ANCHOR_ROOT_LOCAL
+    from odibi_anchor._dispatcher._authority import HostSession
+    host = HostSession(_SESSION_STATE)
     _SESSION_STATE.active_project = _runtime_roots.active_project
     _SESSION_STATE.project_root = _runtime_roots.project_root
     _SESSION_STATE.artifact_root = _runtime_roots.artifact_root
@@ -689,6 +716,11 @@ def init(
                     "spec", "review", entry["name"], reason="review the exact current spec (rating good or better)",
                 ))
         result["required_next_operations"] = required
+        if route_binding is not None:
+            from odibi_anchor._dispatcher._canonical_handoff import latest_handoff
+            result["latest_handoff"] = latest_handoff(_SESSION_STATE, route_binding, memory_db=_DEFAULT_DB_PATH)
+        if required:
+            result["next_operation"] = required[0]
         result["suggested_next_actions"] = [f"MUST: {op['copy_ready']}" for op in required]
         return result
 
@@ -793,7 +825,7 @@ def init(
         if len(action_args) > 1 or (action_args and "command" in action_kwargs):
             raise TypeError("workflow accepts one command, positional or keyword")
         command = action_args[0] if action_args else action_kwargs.pop("command", "status")
-        return workflow_action(_DEFAULT_DB_PATH, session_state=_SESSION_STATE,
+        return workflow_action(_DEFAULT_DB_PATH, session_state=_SESSION_STATE, assignment=host.current(),
                                command=command, **action_kwargs)
 
     def _learning_dispatch(learning_args, learning_kwargs):
@@ -1550,6 +1582,15 @@ def init(
             return
         if action == "task":
             return  # Task persistence is deferred until post-dispatch acceptance.
+        if action in {"preflight", "test", "review", "gate"} and _SESSION_STATE.workflow_binding:
+            import sqlite3
+
+            from odibi_anchor._dispatcher._task_continuity import record_verification
+            try:
+                record_verification(_DEFAULT_DB_PATH, _SESSION_STATE, entry, result)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                from odibi_anchor._utils._session_state import record_degraded
+                record_degraded("verification_continuity", exc)
         if action in {"gate", "checkpoint"} and not passed:
             return  # Preserve the prior persisted learn-debt state on failure.
         if action in ("status", "task", "touched", "safe", "semantic",
@@ -1913,6 +1954,15 @@ def init(
         else:
             _action_contract = _ACTION_CONTRACTS[action]
         _invocation_resolution = _resolve_invocation(_action_contract, args, kwargs)
+        if route_binding is not None and set(_invocation_resolution.effects) - {"read", "orient"}:
+            if (_SESSION_STATE.active_project != route_binding.project_id
+                    or _SESSION_STATE.route_fingerprint != route_binding.fingerprint()
+                    or _SESSION_STATE.artifact_root != route_binding.artifact_root
+                    or _SESSION_STATE.target_root != route_binding.target_root
+                    or kwargs.get("project_id", route_binding.project_id) != route_binding.project_id
+                    or kwargs.get("project", route_binding.project_id) != route_binding.project_id
+                    or route_binding_staleness_reason(route_binding)):
+                raise RuntimeError("BLOCKED: write conflicts with bound project; rebootstrap the exact route")
         _pre_task_decision = run_pre_dispatch_enforcement(
             action, args, kwargs,
             session_state=_SESSION_STATE,
@@ -1924,6 +1974,7 @@ def init(
             invocation_resolution=_invocation_resolution,
             route_binding=route_binding,
         )
+        assignment = host.authorize(action, args, kwargs, _invocation_resolution.effects)
 
         if action == "test":
             if len(args) > 1:
@@ -2003,7 +2054,7 @@ def init(
             "checkpoint":   lambda: _checkpoint(*args, **kwargs),
             "spec":         lambda: __import__("odibi_anchor._dispatcher._spec", fromlist=["spec_action"]).spec_action(ROOT, *args, specs_dir=_pathlib.Path(_SESSION_STATE.artifact_root) / "specs", **kwargs),
             "problem":      lambda: __import__("odibi_anchor._dispatcher._problem", fromlist=["problem_action"]).problem_action(_SESSION_STATE.artifact_root, *args, project_id=_SESSION_STATE.active_project, **kwargs),
-            "work_item":    lambda: __import__("odibi_anchor._dispatcher._work_item", fromlist=["work_item_action"]).work_item_action(_SESSION_STATE.artifact_root, *args, **{**kwargs, "_task_window_id": _SESSION_STATE.task_window_id if _SESSION_STATE.active_task_profile is not None else None}),
+            "work_item":    lambda: __import__("odibi_anchor._dispatcher._work_item", fromlist=["work_item_action"]).work_item_action(_SESSION_STATE.artifact_root, *args, **{**kwargs, "_assignment": assignment, "_task_window_id": _SESSION_STATE.task_window_id if _SESSION_STATE.active_task_profile is not None else None}),
 
             # ── Operational Evidence ──
             "incident_snapshot": lambda: __import__("odibi_anchor.operational", fromlist=["incident_snapshot"]).incident_snapshot(
@@ -2642,4 +2693,8 @@ def init(
         "_route_binding": route_binding,
     })
 
+    sink = _host_sink.get()
+    if sink is not None:
+        host._dispatch = anchor
+        sink.append(host)
     return anchor, ROOT, MANIFEST
