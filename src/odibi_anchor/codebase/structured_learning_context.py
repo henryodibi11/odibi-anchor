@@ -1694,35 +1694,69 @@ def _capture(payload: dict[str, Any]) -> dict:
         c.close()
 
 
+def _assessment_fields(payload: dict[str, Any], *, capturing: bool = False) -> tuple:
+    """Validate independent assessment fields before any closure step commits."""
+    from odibi_anchor._recovery import attach_recovery, dispatcher_operation
+
+    problems = []
+
+    def fail(field, message, fix):
+        problems.append({"field": field, "problem": message, "fix": fix})
+
+    allowed = {"outcome", "observation_ids", "notes", "actor_kind", "actor_ref"}
+    for key in sorted(set(payload) - allowed):
+        fail(key, f"invalid assessment payload: unknown field {key}", f"use only {sorted(allowed)}")
+    outcome = payload.get("outcome")
+    supplied_ids = payload.get("observation_ids", [])
+    ids = []
+    if not isinstance(supplied_ids, list) or len(supplied_ids) > 32:
+        fail("observation_ids", "invalid observation_ids", "supply a list of at most 32 observation IDs")
+    elif capturing and "observation_ids" in payload:
+        fail("observation_ids", "lesson supplies its own observation ID", "omit observation_ids")
+    else:
+        for index, item in enumerate(supplied_ids):
+            try:
+                ids.append(_ident(item, "observation_ids"))
+            except ValueError as exc:
+                fail(f"observation_ids[{index}]", str(exc), "use an observation_id returned by capture")
+    try:
+        notes = _text(payload.get("notes", ""), "notes", 500, empty=True, free=True)
+    except ValueError as exc:
+        fail("notes", str(exc), "use up to 500 characters of plain prose without sensitive content")
+    actor = payload.get("actor_kind", "agent")
+    try:
+        actor_ref = _ident(payload.get("actor_ref", "dispatcher"), "actor_ref", 128)
+    except ValueError as exc:
+        fail("actor_ref", str(exc), "use an identifier of at most 128 characters")
+    if outcome not in ("observations_recorded", "nothing_reusable_learned"):
+        fail("outcome",
+            "invalid assessment outcome: use 'observations_recorded' with Observation IDs "
+            "returned by anchor('learning', 'capture', ...), or 'nothing_reusable_learned' "
+            "without observation_ids", "choose an explicit outcome matching the evidence")
+    elif capturing and outcome != "observations_recorded":
+        fail("outcome", "lesson conflicts with nothing_reusable_learned", "omit outcome with lesson")
+    elif outcome == "observations_recorded" and not supplied_ids and not capturing:
+        fail("observation_ids",
+            "observations_recorded requires observation_ids: first call "
+            "anchor('learning', 'capture', ...), then assess the returned item IDs",
+            "pass the observation_ids from this task's capture")
+    elif outcome == "nothing_reusable_learned" and ids:
+        fail("observation_ids", "nothing_reusable_learned does not accept observation_ids",
+             "use observations_recorded for captured IDs")
+    if actor not in ("agent", "human"):
+        fail("actor_kind", "actor_kind must be 'agent' or 'human'", "use agent or human")
+    if problems:
+        raise attach_recovery(ValueError(problems[0]["problem"]), error_code="learning_assessment_invalid",
+                              context={"problems": problems}, next_operations=[dispatcher_operation(
+                                  "help", "learning", reason="correct the assessment fields together")])
+    return outcome, sorted(set(ids)), notes, actor, actor_ref
+
+
 def _assess(payload: dict[str, Any]) -> dict:
     oid, retry_latest, owner_project, owner_task = _obligation_for_operation(
         payload, "assessment"
     )
-    if set(payload) - {"outcome", "observation_ids", "notes", "actor_kind", "actor_ref"}:
-        raise ValueError("invalid assessment payload")
-    outcome = payload.get("outcome")
-    supplied_ids = payload.get("observation_ids", [])
-    if not isinstance(supplied_ids, list) or len(supplied_ids) > 32:
-        raise ValueError("invalid observation_ids")
-    ids = sorted({_ident(item, "observation_ids") for item in supplied_ids})
-    notes = _text(payload.get("notes", ""), "notes", 500, empty=True, free=True)
-    actor = payload.get("actor_kind", "agent")
-    actor_ref = _ident(payload.get("actor_ref", "dispatcher"), "actor_ref", 128)
-    if outcome not in ("observations_recorded", "nothing_reusable_learned"):
-        raise ValueError(
-            "invalid assessment outcome: use 'observations_recorded' with Observation IDs "
-            "returned by anchor('learning', 'capture', ...), or 'nothing_reusable_learned' "
-            "without observation_ids"
-        )
-    if outcome == "observations_recorded" and not ids:
-        raise ValueError(
-            "observations_recorded requires observation_ids: first call "
-            "anchor('learning', 'capture', ...), then assess the returned item IDs"
-        )
-    if outcome == "nothing_reusable_learned" and ids:
-        raise ValueError("nothing_reusable_learned does not accept observation_ids")
-    if actor not in ("agent", "human"):
-        raise ValueError("actor_kind must be 'agent' or 'human'")
+    outcome, ids, notes, actor, actor_ref = _assessment_fields(payload)
     c = _connect(_db_path())
     try:
         c.execute("BEGIN IMMEDIATE")

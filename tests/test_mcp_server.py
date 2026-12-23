@@ -1089,6 +1089,25 @@ class TestToolInvocation:
         with pytest.raises(ValueError, match="JSON object"):
             mcp_server.anchor_execute("learning", json.dumps([]))
 
+    def test_close_rejects_bad_fields_then_retries_on_same_task(self, booted):
+        def call(action, **args):
+            return json.loads(mcp_server.anchor_execute(action, args, response_version=2))
+
+        assert call("orient")["ok"]
+        assert call("new_session", name="question", inline=True)["ok"]
+        accepted = call("task", task="Investigate a bounded question.", mode="analysis",
+                        goal="Answer the question.", acceptance_criteria=["Answer the question."])
+        assert accepted["ok"]
+        refused = call("learning", command="close", lesson="", actor_kind="unknown")
+        assert not refused["ok"]
+        fields = {row["field"] for row in refused["error"]["context"]["problems"]}
+        assert {"lesson.summary", "actor_kind"} <= fields
+        closed = call("learning", command="close", lesson="Check counts before accepting the export.")
+        assert closed["ok"]
+        closure = closed["result"]["accepted_task_closure"]
+        assert closure["status"] == "closed"
+        assert closure["task_window_id"] == accepted["result"]["task_window_id"]
+
     def test_nested_action_keyword_is_distinct_from_dispatcher_action(self, monkeypatch):
         captured = {}
 

@@ -388,6 +388,10 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
             raise WorkflowError("risk_downgrade", "replan cannot authorize a risk downgrade")
         if _RIGOR_RANKS[plan.get("rigor")] < _RIGOR_RANKS[state["plan"].get("rigor")]:
             raise WorkflowError("rigor_downgrade", "replan cannot lower or remove the plan rigor")
+        # A second draft must not erase the last accepted scope or its approval.
+        if state.get("admission"):
+            result["prior_scope"] = {key: state["plan"].get(key, []) for key in ("source_paths", "artifact_paths")}
+            result["prior_scope"]["fingerprint"] = state["admission"].get("work_item_plan_approval", {}).get("fingerprint")
         result.update(phase="plan", status="active", progress="draft", plan=plan,
                       plan_sha256=digest(plan), admission=None, candidate=None, qualification=None,
                       approval=None, delivery=None, verification=None, blocker=None,
@@ -411,6 +415,7 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
         plan = _plan(state["plan"], ready=True)
         _object(payload.get("baseline"), "baseline")
         _text(payload.get("authority_ref"), "plan authority_ref")
+        result.pop("prior_scope", None)
         result.update(phase="implement_and_qualify", progress="planned", plan=plan,
                       admission=payload)
     elif operation == "implemented" and state["phase"] == "implement_and_qualify":

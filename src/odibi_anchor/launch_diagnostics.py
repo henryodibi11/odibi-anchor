@@ -5,15 +5,16 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from odibi_anchor.human_input import _default_state_path
-from odibi_anchor.human_input_slack import LEGACY_SLACK_ENVIRONMENT_VARIABLES, slack_environment_variables
+from odibi_anchor.human_input import _default_state_path, approval_settings
+from odibi_anchor.human_input_slack import LEGACY_SLACK_ENVIRONMENT_VARIABLES, approval_environment, slack_environment_variables
 
 
 def workflow_requirements(environment: Mapping[str, str] | None = None) -> dict[str, str]:
     """Describe prerequisites before edits, without probing a transport or opening a store."""
     env = os.environ if environment is None else environment
-    names = slack_environment_variables(env)
-    configured = sum(bool(env.get(key)) for key in names)
+    channel_env = approval_environment(env)
+    names = slack_environment_variables(channel_env)
+    configured = sum(bool(channel_env.get(key)) for key in names)
     receipt = env.get("ANCHOR_IMPLEMENTATION_RECEIPT")
     return {
         "scope": "requirements_only",
@@ -29,7 +30,7 @@ def workflow_requirements(environment: Mapping[str, str] | None = None) -> dict[
         "in_session_approval": "trusted_host_required",
         "slack": ("configured_unverified" if configured == len(names) else "incomplete" if configured else "absent"),
         "slack_source": "legacy" if names == LEGACY_SLACK_ENVIRONMENT_VARIABLES else "anchor",
-        "decision_store_source": next((key for key in ("ANCHOR_HUMAN_INPUT_STATE_PATH", "XDG_STATE_HOME")
+        "decision_store_source": "installation" if approval_settings() else next((key for key in ("ANCHOR_HUMAN_INPUT_STATE_PATH", "XDG_STATE_HOME")
                                        if env.get(key)), "user_default"),
         "delivery": "requires_qualification_and_exact_owner_approval_except_local_git_ref",
     }

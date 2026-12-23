@@ -6,6 +6,7 @@ import json
 
 from odibi_anchor._dispatcher._workflow_admission import (
     bound_workflow,
+    expands_scope,
     linked_plan,
     work_item_plan_approval,
     workflow_owner,
@@ -45,7 +46,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     No actor, approval, measurement, candidate, or receipt payload is accepted.
     For request_delivery_approval and revoke_delivery only: ``timeout_minutes``
     (integer 1-240, default 30) bounds the owner's response window; ``wait_seconds``
-    (integer 0-120, default 45) bounds how long this call waits for a remote reply
+    (integer 0-120, default 0) bounds how long this call waits for a remote reply
     before returning ``status: "pending"``; ``provider="chat_in_session"`` (or
     ``"databricks_in_session"``) with ``in_session_approval`` completes the challenge
     with the exact reply the owner typed in this session. None of these grants authority.
@@ -101,7 +102,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     if in_session_approval is not None and (not isinstance(in_session_approval, str) or provider is None):
         raise ValueError("in_session_approval is the exact approval_response string and requires provider")
     if wait_seconds is not None and (type(wait_seconds) is not int or not 0 <= wait_seconds <= 120):
-        raise ValueError("wait_seconds must be an integer from 0 to 120 (default 45)")
+        raise ValueError("wait_seconds must be an integer from 0 to 120 (default 0)")
     public_request = {"command": command, "expected_generation": expected_generation,
                       "plan": plan, "review": review, "reason": reason,
                       "blocker_kind": blocker_kind, "resolution": resolution}
@@ -299,8 +300,10 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                         )
                         expected_generation = state["generation"]
                 elif command == "replan":
-                    plan = linked_plan(plan, linked_work_item=accepted["task"].get("linked_work_item"), prior=state)
                     require_acceptable(plan, DESTINATION_KEYS, stored=False, criterion_problems=criterion_problems)
+                    if expands_scope(state, plan):
+                        plan = {**plan, "risk": "high"}
+                    plan = linked_plan(plan, linked_work_item=accepted["task"].get("linked_work_item"), prior=state)
                     if state["progress"] == "draft" and state["plan"]["execution_mode"] == "artifact_only":
                         check_artifact_baseline(state, session_state=session_state, path=path)
                     baseline = collect_artifact_baseline(plan, session_state=session_state)

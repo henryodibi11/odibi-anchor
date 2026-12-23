@@ -29,9 +29,9 @@ from odibi_anchor.human_input import (
     HumanInputRequest,
     HumanInputTimeout,
 )
-from odibi_anchor.human_input_slack import slack_environment_variables
+from odibi_anchor.human_input_slack import approval_environment, slack_environment_variables
 
-DEFAULT_WAIT_SECONDS = 45
+DEFAULT_WAIT_SECONDS = 0
 MAX_WAIT_SECONDS = 120
 DEFAULT_TIMEOUT_MINUTES = 30
 CHAT_IN_SESSION = "chat_in_session"
@@ -204,6 +204,12 @@ def request_owner_approval(
     message = text + reply_line
     base = {"approval_response": approval_response, "challenge_sha256": challenge_sha256}
 
+    def queue(channels):
+        store = human_input._RequestStore()
+        request_id = store.enqueue(approval_response, operation, message, timeout_minutes)
+        return {"status": "approval_required", **base, "channels": channels,
+                "request_id": request_id, "expires_at": _expires_at(store.get(request_id))}
+
     if provider is not None or in_session_approval is not None:
         if provider is None:
             if not _databricks_runtime():
@@ -218,8 +224,7 @@ def request_owner_approval(
         if consumed is not None:
             return _approved(consumed, base, None)
         if in_session_approval is None:
-            return {"status": "approval_required", **base,
-                    "channels": [provider], "expires_at": None}
+            return queue([provider])
         selected = human_input_owner.select_owner_approval_provider(
             provider=provider, in_session_approval=in_session_approval,
         )
@@ -245,9 +250,10 @@ def request_owner_approval(
     try:
         selected = human_input_owner.select_owner_approval_provider()
     except HumanInputConfigurationError:
-        if any(os.environ.get(name) for name in slack_environment_variables()):
+        env = approval_environment()
+        if any(env.get(name) for name in slack_environment_variables(env)):
             raise
-        return {"status": "approval_required", **base, "channels": _in_session_channels(), "expires_at": None}
+        return queue(_in_session_channels())
 
     if getattr(selected.transport, "resumable", False):
         record = human_input.open_human_input_request(
@@ -276,7 +282,7 @@ def request_owner_approval(
     if selected.transport.name == _LOCAL_WINDOWS_TRANSPORT:
         # The local dialog would hold the agent's call and pop up on the desktop; without a
         # remote channel the owner answers in the session instead.
-        return {"status": "approval_required", **base, "channels": _in_session_channels(), "expires_at": None}
+        return queue(_in_session_channels())
 
     try:
         record = human_input.request_human_input_record(

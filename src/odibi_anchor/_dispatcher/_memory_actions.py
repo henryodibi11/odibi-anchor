@@ -971,7 +971,7 @@ def build_task_memory_context(
                     "action": "memory",
                     "selector": "disposition",
                     "memory_id": entry["id"],
-                    "allowed_dispositions": ["applied", "irrelevant", "suspect", "superseded"],
+                    "allowed_dispositions": ["applied", "irrelevant", "not_consulted", "suspect", "superseded"],
                     "required_inputs": ["disposition", "reason"],
                     "requires_owner": False,
                     "retry_safety": "state_checked",
@@ -1106,8 +1106,8 @@ def memory_action(
         if type(all_pending) is not bool:
             raise TypeError("all_pending must be a bool")
         if all_pending:
-            if disposition != "irrelevant" or payload.get("selection_id") or payload.get("memory_id"):
-                raise ValueError("all_pending is only valid for explicit irrelevant disposition")
+            if disposition not in ("irrelevant", "not_consulted") or payload.get("selection_id") or payload.get("memory_id"):
+                raise ValueError("all_pending is only valid for explicit irrelevant disposition or not_consulted")
             selections = pending_task_selections(path, task_window_id=session_state.task_window_id)
         else:
             selections = [resolve_task_selection(

@@ -16,6 +16,7 @@ from odibi_anchor.human_input import (
     HumanInputReply,
     HumanInputRequest,
     TemporaryHumanInputTransportError,
+    approval_settings,
 )
 
 SLACK_API_BASE_URL = "https://slack.com/api"
@@ -32,6 +33,28 @@ LEGACY_SLACK_ENVIRONMENT_VARIABLES = (
 )
 
 
+def approval_environment(environment: Mapping[str, str] | None = None) -> Mapping[str, str]:
+    settings = approval_settings()
+    env = os.environ if environment is None else environment
+    if not settings:
+        return env
+    if settings["channel"] == "chat":
+        return {}
+    if settings["channel"] == "windows_user":
+        if os.name != "nt":
+            raise HumanInputConfigurationError("windows_user requires Windows")
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                env = {name: winreg.QueryValueEx(key, name)[0] for name in SLACK_ENVIRONMENT_VARIABLES}
+        except OSError:
+            raise HumanInputConfigurationError("Missing user-level Slack settings") from None
+    if not all(env.get(name) for name in SLACK_ENVIRONMENT_VARIABLES):
+        raise HumanInputConfigurationError("Installation requires complete ANCHOR_SLACK_* settings")
+    return env
+
+
 def slack_environment_variables(environment: Mapping[str, str] | None = None) -> tuple[str, str, str]:
     """Return the single Slack variable set to read; the two sets are never mixed."""
     env = os.environ if environment is None else environment
@@ -43,8 +66,9 @@ def slack_environment_variables(environment: Mapping[str, str] | None = None) ->
 
 def slack_environment_source() -> str | None:
     """Name the configured variable set for diagnostics, never its values."""
-    names = slack_environment_variables()
-    if not any(os.environ.get(name) for name in names):
+    env = approval_environment()
+    names = slack_environment_variables(env)
+    if not any(env.get(name) for name in names):
         return None
     return "CW_SLACK_* (deprecated)" if names == LEGACY_SLACK_ENVIRONMENT_VARIABLES else "ANCHOR_SLACK_*"
 
@@ -111,14 +135,15 @@ class SlackHumanInputTransport:
     @classmethod
     def from_environment(cls) -> SlackHumanInputTransport:
         """Create the Slack transport from ANCHOR_SLACK_* (or, only if all absent, CW_SLACK_*)."""
+        env = approval_environment()
         variables = dict(zip(("bot_token", "channel_id", "allowed_user_id"),
-                             slack_environment_variables(), strict=True))
-        missing = [environment for environment in variables.values() if not os.environ.get(environment)]
+                             slack_environment_variables(env), strict=True))
+        missing = [environment for environment in variables.values() if not env.get(environment)]
         if missing:
             raise HumanInputConfigurationError(
                 "Missing Slack configuration: " + ", ".join(sorted(missing))
             )
-        return cls(**{name: os.environ[environment] for name, environment in variables.items()})
+        return cls(**{name: env[environment] for name, environment in variables.items()})
 
     def deliver(self, human_request: HumanInputRequest) -> str:
         self._validate_channel()

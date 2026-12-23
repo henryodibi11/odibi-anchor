@@ -8,7 +8,7 @@ cannot observe. Every process rule below lives in Anchor, so it behaves the same
 
 The owner is needed at four points only:
 
-1. Approve a plan (spec plus its work items).
+1. Approve a high-risk plan (spec plus its work items). Lower-risk plans retain evidence without waiting for approval.
 2. Approve a delivery (push, pull request, release).
 3. Decide pending lessons (open observations and candidate memories).
 4. Resolve a real blocker that Anchor refuses and the agent cannot fix.
@@ -31,7 +31,7 @@ Interface (`odibi_anchor.owner_approval`, used by delivery, revocation and plan 
 
 - `challenge_for(subject, verb="APPROVE") -> (hex, "VERB <hex>")`.
 - `request_owner_approval(*, operation, subject, prompt, verb="APPROVE", provider=None,
-  in_session_approval=None, wait_seconds=45, timeout_minutes=30)` returns `status`
+  in_session_approval=None, wait_seconds=0, timeout_minutes=30)` returns `status`
   `approved` (with `owner`, `assurance`, `transport`, `authority_ref`,
   `response_message_id`), `pending` (a Slack request is open; `channels`, `expires_at`),
   `approval_required` (no remote channel; only an in-session reply can answer), `expired` or
@@ -41,6 +41,21 @@ Interface (`odibi_anchor.owner_approval`, used by delivery, revocation and plan 
   `in_session_approval` and `wait_seconds`. Anything but `approved` returns a
   `workflow_owner_approval` packet with `next_operation`/`available_operations`, changes
   nothing and is not stored for replay; only an approved reply transitions.
+
+### Configure one installation
+
+Place `anchor-approvals.toml` beside the virtual environment's `pyvenv.cfg`, outside project checkouts. Reapply it when replacing that environment. For example:
+
+```toml
+channel = 'chat'
+decision_store = '/home/me/.odibi-anchor/decisions.sqlite3'
+```
+
+Use an absolute, owner-private path, pointing to your existing decision database if you have one. `chat` avoids remote requests. `slack` reads `ANCHOR_SLACK_*` from the process; `windows_user` reads the same settings from the Windows user's Environment registry key. Never put tokens in this file. Without the file, the existing environment-based selection applies. `anchor approvals` lists unexpired requests without answering them. Continue unrelated work while a decision is pending.
+
+### Close a task
+
+Use `anchor("learning", "close", lesson="Compare the exported count against the source count.")` or `anchor("learning", "close", outcome="nothing_reusable_learned")`. Add `not_consulted=True` only if you did not consult any pending selections. Record dispositions and evaluate applied memories otherwise. The first memory lifecycle upgrade to schema v4 backs up the database before adding this disposition. Closure runs or reuses the current gate and records the assessment. Check the returned closure status before reporting completion. Workflow review and delivery remain separate.
 
 ## Modes are contracts
 

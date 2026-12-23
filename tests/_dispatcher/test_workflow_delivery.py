@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests._dispatcher.test_workflow_evidence import retain_evidence
+from tests._dispatcher.test_workflow_evidence import approve_fixture_plan, retain_evidence
 from tests.codebase.test_task_authority import result, state
 
 
@@ -32,6 +32,7 @@ def delivery(tmp_path, monkeypatch):
             "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "constant", "expected": "result is 2", "method": "pytest",
                           "test_targets": ["tests/test_constant.py"]}]}
+    approve_fixture_plan(producer, plan, monkeypatch)
     db = tmp_path / "authority.db"
     baseline = e.collect_artifact_baseline(plan, session_state=producer)
     workflow = w.create_workflow(db, owner=a.workflow_owner(producer), request_id="create", plan=plan,
@@ -42,6 +43,8 @@ def delivery(tmp_path, monkeypatch):
                           expected_generation=0, request_id="plan", operation="accept_plan",
                           payload={"baseline": {"task_window_id": producer.task_window_id, "artifact_observation": baseline,
                                                 "accepted_task_record": accepted["record_id"]},
+                                   "work_item_plan_approval": a.work_item_plan_approval(
+                                       workflow, session_state=producer, accepting=True),
                                    "authority_ref": "accepted_task:" + producer.task_window_id})
     artifact = Path(producer.artifact_root) / "notebooks/result.md"
     artifact.parent.mkdir()

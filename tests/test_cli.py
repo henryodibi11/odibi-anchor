@@ -235,6 +235,34 @@ def test_parser_help_documents_discovery_and_state(capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "do not share session state" in captured.err
+    assert "PowerShell" in captured.err and "--request-file -" in captured.err
+
+
+@pytest.mark.parametrize("stdin", [True, False])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_exec_request_file(monkeypatch, tmp_path, capsys, stdin, encoding):
+    path = tmp_path / "my request.json"
+    data = '{"args":["caf\u00e9"],"kwargs":{"count":2}}'.encode(encoding)
+    if stdin:
+        monkeypatch.setattr(cli.sys, "stdin", io.BytesIO(data))
+    else:
+        path.write_bytes(data)
+    monkeypatch.setattr(cli, "_boot", lambda root: lambda action, *args, **kwargs: [action, args, kwargs])
+    assert cli.main(["exec", "x", "--request-file", "-" if stdin else str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == ["x", ["caf\u00e9"], {"count": 2, "output_format": "dict"}]
+
+
+@pytest.mark.parametrize("data,inline", [
+    (None, []), (b"{}", ["{}"]), (b"\xff", []), (b"[]", []), (b'{"action":"x"}', []),
+    (b'{"a":1,"a":2}', []), (b"{}" + b" " * cli._MAX_JSON_BYTES, []),
+], ids=["missing", "conflict", "encoding", "array", "action", "duplicate", "oversize"])
+def test_bad_exec_request_file_before_boot(monkeypatch, tmp_path, capsys, data, inline):
+    path = tmp_path / "request.json"
+    if data is not None:
+        path.write_bytes(data)
+    monkeypatch.setattr(cli, "_boot", lambda root: pytest.fail("dispatcher booted"))
+    assert cli.main(["exec", "x", *inline, "--request-file", str(path)]) == cli.EXIT_INPUT
+    assert json.loads(capsys.readouterr().out)["error"]["type"] == "input"
 
 
 def test_doctor_and_guidance_commands_do_not_boot_dispatcher(monkeypatch, capsys, tmp_path):
@@ -611,7 +639,8 @@ def test_verify_delivery_pathological_json_is_input_error(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["type"] == "input"
 
 
-def test_verify_delivery_bounds_input_before_full_read(monkeypatch, capsys):
+@pytest.mark.parametrize("argv", [["verify-delivery", "--request", "-"], ["exec", "x", "--request-file", "-"]])
+def test_bounds_input_before_full_read(monkeypatch, capsys, argv):
     class BoundedInput:
         buffer = None
 
@@ -622,8 +651,56 @@ def test_verify_delivery_bounds_input_before_full_read(monkeypatch, capsys):
     stream = BoundedInput()
     stream.buffer = stream
     monkeypatch.setattr(cli.sys, "stdin", stream)
-    assert cli.main(["verify-delivery", "--request", "-"]) == cli.EXIT_INPUT
+    assert cli.main(argv) == cli.EXIT_INPUT
     assert "exceeds" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_shell_last_generation_pins_workflow_and_preserves_stale_check(monkeypatch, capsys):
+    calls = []
+
+    def dispatch(action, command, **kwargs):
+        calls.append((action, command, kwargs.get("workflow_id"), kwargs.get("expected_generation")))
+        if command == "implemented":
+            raise ValueError("stale generation")
+        return {"state": {"workflow_id": "a" if action == "workflow" else "b",
+                          "generation": 0 if command == "status" else 1}}
+
+    monkeypatch.setattr(cli, "_boot", lambda root: dispatch)
+    write = {"action": "workflow", "args": ["implemented"], "expected_generation": "@last"}
+    requests = [write, {"action": "workflow", "args": ["status"]}, {"action": "other", "args": ["read"]},
+                {**write, "workflow_id": "b"},
+                {"action": "workflow", "args": ["accept_plan"], "kwargs": {"workflow_id": "a",
+                                                                          "expected_generation": "@last"}},
+                write, write]
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO("".join(json.dumps(r) + "\n" for r in requests)))
+    assert cli.main(["shell"]) == cli.EXIT_ACTION
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[0]["error"]["type"] == rows[3]["error"]["type"] == "input"
+    assert rows[-1]["error"]["message"] == "stale generation"
+    assert calls == [("workflow", "status", None, None), ("other", "read", None, None),
+                     ("workflow", "accept_plan", "a", 0), ("workflow", "implemented", "a", 1),
+                     ("workflow", "implemented", "a", 1)]
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(write)))
+    assert cli.main(["shell"]) == cli.EXIT_INPUT
+    assert len(calls) == 5
+
+
+@pytest.mark.parametrize("generation", [0, True, -1, None])
+def test_shell_last_does_not_reuse_previous_workflow(monkeypatch, capsys, generation):
+    def dispatch(action, workflow_id, **kwargs):
+        assert "expected_generation" not in kwargs
+        return {"state": {"workflow_id": workflow_id, "generation": 0 if workflow_id == "a" else generation}}
+
+    monkeypatch.setattr(cli, "_boot", lambda root: dispatch)
+    requests = [
+        {"action": "workflow", "workflow_id": "a"},
+        {"action": "workflow", "workflow_id": "b"},
+        {"action": "workflow", "workflow_id": "a", "expected_generation": "@last"},
+    ]
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO("".join(json.dumps(r) + "\n" for r in requests)))
+    assert cli.main(["shell"]) == cli.EXIT_INPUT
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[0]["ok"] and rows[1]["ok"] and rows[2]["error"]["type"] == "input"
 
 
 def test_verify_delivery_maps_success_and_output_failure(monkeypatch, tmp_path, capsys):

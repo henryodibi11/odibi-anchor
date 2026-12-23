@@ -5,7 +5,9 @@ import contextlib
 import os
 import sqlite3
 import stat
+import sys
 import time
+import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -114,7 +116,25 @@ class TemporaryHumanInputTransportError(HumanInputDeliveryError):
         super().__init__(message)
 
 
+def approval_settings() -> dict[str, str] | None:
+    """Only the installed runtime, never a checkout or caller, selects the owner settings."""
+    path = Path(sys.prefix) / "anchor-approvals.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise HumanInputConfigurationError("Cannot read installation approval settings") from None
+    if (set(data) != {"channel", "decision_store"} or data["channel"] not in ("chat", "slack", "windows_user")
+            or not isinstance(data["decision_store"], str) or not Path(data["decision_store"]).is_absolute()):
+        raise HumanInputConfigurationError("Expected channel (chat, slack or windows_user) and absolute decision_store")
+    return data
+
+
 def _default_state_path(environment: Mapping[str, str] | None = None) -> Path:
+    settings = approval_settings()
+    if settings:
+        return Path(settings["decision_store"])
     env = os.environ if environment is None else environment
     configured = env.get("ANCHOR_HUMAN_INPUT_STATE_PATH")
     if configured:
@@ -203,6 +223,25 @@ class _RequestStore:
                 (request_id, message, now, deadline_at, transport, challenge, operation, owner_id),
             )
         return self.get(request_id)
+
+    def enqueue(self, challenge: str, operation: str, message: str, timeout_minutes: int) -> str:
+        """Keep an unanswered local challenge visible without manufacturing a reply."""
+        now = time.time()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT request_id FROM human_input_requests WHERE challenge=? AND operation=? "
+                "AND status='pending' AND deadline_at>?", (challenge, operation, now),
+            ).fetchone()
+            if row:
+                return row["request_id"]
+            request_id = str(uuid4())
+            connection.execute(
+                "INSERT INTO human_input_requests (request_id,message,status,created_at,deadline_at,transport,"
+                "challenge,operation) VALUES (?,?,'pending',?,?,'owner-inbox',?,?)",
+                (request_id, message, now, now + timeout_minutes * 60, challenge, operation),
+            )
+            return request_id
 
     def find(self, challenge: str) -> list[HumanInputRequest]:
         """Return every request for one exact challenge, oldest first."""
@@ -601,6 +640,18 @@ def poll_human_input_request(
         monotonic=time.monotonic,
         sleep=time.sleep,
     )
+
+
+def pending_approvals() -> list[dict[str, object]]:
+    """Owner-side inbox. Listing requests cannot answer or approve them."""
+    store = _RequestStore()
+    with store._connection() as connection:
+        rows = connection.execute(
+            "SELECT request_id,operation,challenge,message,transport,deadline_at FROM human_input_requests "
+            "WHERE status='pending' AND challenge IS NOT NULL AND deadline_at>? ORDER BY created_at, rowid",
+            (time.time(),),
+        )
+        return [dict(row) for row in rows]
 
 
 def find_human_input_requests(

@@ -831,6 +831,15 @@ def init(
 
     def _learning_dispatch(learning_args, learning_kwargs):
         command = str(learning_args[0]).lower().strip() if learning_args else "list"
+        if command == "close":
+            from odibi_anchor._dispatcher._learning_close import close_task
+            from odibi_anchor._dispatcher._workflow_runtime import refuse_learning_before_candidate
+
+            if len(learning_args) != 1:
+                raise ValueError("learning close accepts keyword arguments only after 'close'")
+            if not _SESSION_STATE.learning_obligation_id:
+                refuse_learning_before_candidate(_DEFAULT_DB_PATH, session_state=_SESSION_STATE, command=command)
+            return close_task(anchor, _SESSION_STATE, _SESSION_TIMINGS, _SESSION_FILES_CHANGED, **learning_kwargs)
         if command == "safe_stop":
             from odibi_anchor._dispatcher._safe_stop import safe_stop_task
             from odibi_anchor._dispatcher._workflow_runtime import producer_before_candidate

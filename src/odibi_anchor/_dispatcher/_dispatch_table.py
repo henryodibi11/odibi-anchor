@@ -76,7 +76,7 @@ _ACTION_SIGNATURES: dict[str, str] = {
     "known_error":  'anchor("known_error", "traceback text")',
     "trace":        'anchor("trace", "error text")',
     "lookup":       'anchor("lookup", "symbol_or_story")',
-    "learning":     'anchor("learning", "capture|assess|safe_stop|list|show|insights|triage|export|backup", ...)',
+    "learning":     'anchor("learning", "close|capture|assess|safe_stop|list|show|insights|triage|export|backup", ...)',
     "save":         'anchor("save", entry_type="gotcha|convention|pattern|decision|discovery", content="...")',
     "reject":       'anchor("reject", "entry_id")',
     "memory_stats": 'anchor("memory_stats")',
@@ -588,6 +588,8 @@ _EXAMPLES: dict[str, str | list[str]] = {
     "trace":        'anchor("trace", traceback_text)',
     "lookup":       'anchor("lookup", "schema_diff_context")',
     "learning":     [
+        'anchor("learning", "close", outcome="nothing_reusable_learned")',
+        'anchor("learning", "close", lesson="Check both counts before accepting the export.")',
         'anchor("learning", "capture", observation_type="reusable_practice", summary="...", signal_key="...")',
         'anchor("learning", "assess", outcome="observations_recorded", observation_ids=["lrn_..."])',
         'anchor("learning", "triage", decision="derive_lesson", actor_kind="human", source_item_ids=["lrn_..."], expected_source_versions={"lrn_...": 1}, ...)',
@@ -900,7 +902,7 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'from 1 to 240 (default 30): the owner\'s response window. It grants no authority; a '
         'non-default value is part of the request identity for exact retries.',
         'Owner approval: the challenge is `APPROVE <64 hex>` (`REVOKE <64 hex>` to revoke). With '
-        'Slack configured the request posts once, waits at most `wait_seconds` (0-120, default 45) '
+        'Slack configured the request posts once, waits at most `wait_seconds` (0-120, default 0) '
         'and otherwise returns a `workflow_owner_approval` packet with `status: "pending"` and '
         'a check operation. Use a new request_id. Only a host-assigned owner can submit '
         '`in_session_approval` with `provider="chat_in_session"` or `databricks_in_session`. '
@@ -999,6 +1001,11 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'not a prose string.',
     ],
     "learning": [
+        '`close`: run the required gate, then assess. Supply outcome="nothing_reusable_learned" '
+        'or lesson=plain prose or a capture object (session and task evidence linked automatically). '
+        'Pass not_consulted=True only if every pending memory was unused and not consulted. '
+        'Applied memories still require evidence-backed evaluation. Steps commit separately; inspect '
+        'task_closure on refusal. This closes a task, not workflow delivery.',
         'Capture refusals collect independent payload and evidence-item defects in `context.problems` '
         'before any write, preserving the first message, error type and existing recovery schema. '
         'Fix all listed fields together; missing observations and evidence are never invented.',
@@ -1030,7 +1037,7 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         '`assess` prerequisite: every memory selected at task acceptance must already be disposed, '
         'or assess blocks and names the pending ids. Dispose them with '
         '`anchor("memory", "disposition", memory_id="...", disposition="applied|irrelevant|'
-        'suspect|superseded", reason={...})`, where `reason` is an object, not a string. When all '
+        'not_consulted|suspect|superseded", reason={...})`, where `reason` is an object, not a string. When all '
         'pending selections are irrelevant, use a single call with `all_pending=True` rather than '
         'looping.',
         '`triage`: cross-project widening is human-only. Follow the assessed observation\'s '
@@ -1071,9 +1078,9 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         '`apply`: identify one task selection with `selection_id` or `memory_id`; '
         'provide non-empty `action` and optional JSON-object `context`.',
         '`disposition`: identify one pending selection with `selection_id` or `memory_id`; '
-        'provide `disposition` (`applied`, `irrelevant`, `suspect`, or `superseded`) and a '
+        'provide `disposition` (`applied`, `irrelevant`, `not_consulted`, `suspect`, or `superseded`) and a '
         'non-empty JSON-object `reason`. An `applied` disposition also records `action` and '
-        'optional `context`. Use `all_pending=True` only with `disposition="irrelevant"`.',
+        'optional `context`. Use `all_pending=True` only with `irrelevant` or `not_consulted`.',
         '`evaluate`: identify one unevaluated application with `application_id`, or the unique '
         'one for `memory_id`; provide `outcome` (`helpful`, `not_helpful`, `harmful`, or '
         '`superseded`) and a non-empty JSON-object `evidence`.',

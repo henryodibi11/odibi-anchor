@@ -149,7 +149,7 @@ def _learning(args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> InvocationSem
     selector = _selector(args, kwargs) or "list"
     if selector in {"list", "show", "insights", "export"}:
         return InvocationSemantics("read", "context_collection")
-    if selector in {"capture", "assess", "safe_stop"}:
+    if selector in {"capture", "assess", "close", "safe_stop"}:
         return InvocationSemantics("governance_write", "task_required")
     if selector in {"triage", "backup"}:
         return InvocationSemantics("artifact_write", "task_required")

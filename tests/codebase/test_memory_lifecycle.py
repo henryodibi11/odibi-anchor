@@ -7,10 +7,13 @@ import sqlite3
 import pytest
 
 from odibi_anchor.codebase._memory_lifecycle import (
+    _V2_DDL,
+    _V3_DDL,
     DOMAIN,
     SCHEMA_SHA256,
     V1_SCHEMA_SHA256,
     V2_SCHEMA_SHA256,
+    V3_SCHEMA_SHA256,
     RecoveryUnavailable,
     evaluate_application,
     evaluate_application_effects,
@@ -80,6 +83,9 @@ def downgrade_fixture_to_v2(path):
             "ORDER BY CASE type WHEN 'trigger' THEN 0 WHEN 'index' THEN 1 ELSE 2 END"
         ).fetchall():
             connection.execute(f"DROP {kind.upper()} {name}")
+        connection.execute("DROP TABLE memory_dispositions")
+        for statement in _V2_DDL[-2:]:
+            connection.execute(statement)
         connection.execute(
             "UPDATE anchor_schema_versions SET version=2,schema_sha256=? WHERE domain=?",
             (V2_SCHEMA_SHA256, DOMAIN),
@@ -167,7 +173,7 @@ def test_schema_verification_detects_object_drift(db):
 def test_v1_schema_migrates_additively_to_dispositions(db):
     initialize_schema(db)
     downgrade_fixture_to_v1(db)
-    assert initialize_schema(db)["version"] == 3
+    assert initialize_schema(db)["version"] == 4
     assert len(sorted(db.parent.glob(db.name + ".pre-memory-lifecycle-v2.*.bak"))) == 1
     assert len(sorted(db.parent.glob(db.name + ".pre-memory-lifecycle-v3.*.bak"))) == 1
     with sqlite3.connect(db) as connection:
@@ -199,7 +205,22 @@ def test_v3_rollback_is_allowed_only_before_recovery_history(db):
     initialize_schema(db)
 
     assert rollback_recovery_schema(db)["version"] == 2
-    assert initialize_schema(db)["version"] == 3
+    assert initialize_schema(db)["version"] == 4
+
+
+def test_v3_upgrade_preserves_dispositions_and_adds_not_consulted(db):
+    with sqlite3.connect(db) as connection:
+        for statement in _V2_DDL + _V3_DDL:
+            connection.execute(statement)
+        connection.execute("INSERT INTO anchor_schema_versions VALUES(?,?,?,?)", (DOMAIN, 3, V3_SCHEMA_SHA256, "now"))
+        connection.execute("INSERT INTO memory_selections VALUES('sel','task','{}','m1','{}','now')")
+        connection.execute("INSERT INTO memory_dispositions VALUES('d','sel','task','irrelevant','{}',NULL,'now')")
+    assert initialize_schema(db)["version"] == 4
+    assert len(list(db.parent.glob(db.name + ".pre-memory-lifecycle-v4.*.bak"))) == 1
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT * FROM memory_dispositions").fetchall() == [
+            ("d", "sel", "task", "irrelevant", "{}", None, "now")]
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 @pytest.mark.parametrize("drift", ["table", "index"])

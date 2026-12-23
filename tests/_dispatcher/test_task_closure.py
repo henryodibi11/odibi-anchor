@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from tests._dispatcher import test_workflow_runtime as workflow
+
+producer_runtime = workflow.runtime
+
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
@@ -38,6 +42,117 @@ def _artifact_task(anchor):
     )
     anchor("skill_loaded", "documentation", output_format="dict")
     return accepted
+
+
+def test_close_validates_lesson_and_assessment_together_before_retry(runtime):
+    anchor, _ = runtime
+    window = _read_only_task(anchor)["task_window_id"]
+    with pytest.raises(ValueError) as refused:
+        anchor("learning", "close", lesson={"summary": "", "signal_key": "Bad Key"},
+               outcome="nothing_reusable_learned", notes="x" * 501)
+    fields = {row["field"] for row in refused.value.context["problems"]}
+    assert {"lesson.summary", "lesson.signal_key", "outcome", "notes"} <= fields
+    assert anchor("status")["operating_protocol"]["task_closure"]["state"] == "open"
+    result = anchor("learning", "close", lesson="Compare both counts before accepting an export.")
+    assert result["accepted_task_closure"]["status"] == "closed"
+    assert result["operating_protocol"]["task_closure"]["closed_as"] == "completed"
+    assert result["assessment"]["observation_ids"] == [result["observation_id"]]
+    exported = anchor("learning", "export")
+    assert len(exported["items"]) == len(exported["assessments"]) == 1
+    assert {row["reference"] for row in exported["evidence_refs"]} == {
+        exported["obligations"][0]["session_ref"], window,
+    }
+
+
+@pytest.mark.parametrize("prior_gate", [False, True])
+def test_close_runs_write_gate_and_only_then_assesses(runtime, prior_gate):
+    anchor, _ = runtime
+    _artifact_task(anchor)
+    if prior_gate:
+        anchor("gate")
+    result = anchor("learning", "close", outcome="nothing_reusable_learned")
+    assert result["accepted_task_closure"]["status"] == "closed"
+    assert result["operating_protocol"]["task_closure"]["closed_as"] == "completed"
+    assert len(result["terminal_task_record"]["record"]["checks"]["gate"]) == 1
+    assert result["gate_status"] == ("already_passed" if prior_gate else "passed")
+
+
+@pytest.mark.parametrize("producer_runtime", ["artifact"], indirect=True)
+def test_close_refuses_before_candidate_then_links_real_workflow(producer_runtime):
+    anchor, _, _, draft = producer_runtime
+    lesson = "Compare exact report bytes before accepting the result."
+    with pytest.raises(RuntimeError, match="before workflow implemented"):
+        anchor("learning", "close", lesson=lesson)
+    assert anchor("status")["operating_protocol"]["task_closure"]["state"] == "open"
+    workflow.implement(producer_runtime)
+    workflow.advance(anchor, "check_artifact", criterion_id="report")
+    anchor("review")
+    result = anchor("learning", "close", lesson=lesson)
+    assert result["accepted_task_closure"]["status"] == "closed"
+    exported = anchor("learning", "export")
+    assert len(exported["items"]) == 1
+    assert "workflow:" + draft["workflow_id"] in {row["reference"] for row in exported["evidence_refs"]}
+    assert anchor("workflow")["state"]["status"] == "active"
+
+
+def test_close_does_not_assess_after_a_gate_refusal(runtime, tmp_path):
+    anchor, _ = runtime
+    _artifact_task(anchor)
+    (tmp_path / "note.md").write_text("one note", encoding="utf-8")
+    anchor("touched", "note.md")
+    with pytest.raises(RuntimeError, match="Mode mismatch"):
+        anchor("learning", "close", lesson="Check the note first.")
+    assert anchor("status")["operating_protocol"]["task_closure"]["state"] == "open"
+    exported = anchor("learning", "export")
+    assert exported["items"] == exported["assessments"] == []
+
+
+def test_close_cli_batch_uses_the_accepted_task(tmp_path, monkeypatch, capsys):
+    import io
+    import json
+
+    from odibi_anchor import cli
+
+    home = tmp_path.parent / f"{tmp_path.name}-anchor-home"
+    monkeypatch.setenv("ANCHOR_HOME", str(home))
+    monkeypatch.setenv("ANCHOR_MEMORY_DB", str(home / ".agent_memory.db"))
+    requests = [
+        {"action": "orient"},
+        {"action": "new_session", "name": "question", "inline": True},
+        {"action": "task", "arg0": "Investigate a bounded question.", "goal": "Answer the question.",
+         "mode": "analysis", "acceptance_criteria": ["Answer the question."]},
+        {"action": "learning", "arg0": "close", "outcome": "nothing_reusable_learned"},
+    ]
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(requests)))
+    assert cli.main(["--root", str(tmp_path), "batch"]) == 0
+    _, _, accepted, closed = [json.loads(line)["result"] for line in capsys.readouterr().out.splitlines()]
+    assert closed["accepted_task_closure"]["task_window_id"] == accepted["task_window_id"]
+    assert closed["operating_protocol"]["task_closure"]["closed_as"] == "completed"
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_close_requires_honest_memory_accounting(runtime, tmp_path, applied):
+    from odibi_anchor.codebase.memory_context import append_memory
+
+    anchor, _ = runtime
+    append_memory(tmp_path, entry_type="gotcha", content="Investigate the bounded read-only question.",
+                  tags=["question"], project="all")
+    task = _read_only_task(anchor)
+    selected, = task["memory_context"]["selections"]
+    if applied:
+        anchor("memory", "disposition", selection_id=selected["selection_id"], disposition="applied",
+               action="bound the inquiry", reason={"basis": "Shaped the inquiry"})
+        with pytest.raises(RuntimeError, match="evaluation"):
+            anchor("learning", "close", not_consulted=True, lesson="Check the scope first.")
+        anchor("memory", "evaluate", memory_id=selected["memory_id"], outcome="helpful",
+               evidence={"scope": "Inquiry remained read-only"})
+    else:
+        with pytest.raises(RuntimeError, match="not_consulted"):
+            anchor("learning", "close", outcome="nothing_reusable_learned")
+    closed = anchor("learning", "close", outcome="nothing_reusable_learned", not_consulted=True)
+    memory = closed["terminal_task_record"]["record"]["memory"]
+    assert memory["dispositions"][0]["disposition"] == ("applied" if applied else "not_consulted")
+    assert len(memory["evaluations"]) == int(applied)
 
 
 def test_read_only_task_reports_open_until_assessment_closes_it_as_completed(runtime):

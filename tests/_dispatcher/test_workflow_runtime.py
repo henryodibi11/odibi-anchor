@@ -1099,7 +1099,7 @@ def test_foreign_owner_approval_cannot_admit_a_same_id_work_item(source_runtime,
 
 
 @pytest.mark.parametrize("source_runtime", ["linked"], indirect=True)
-@pytest.mark.parametrize("change", ["spec", "review", "dependency", "rigor"])
+@pytest.mark.parametrize("change", ["spec", "review", "dependency", "rigor", "scope"])
 def test_linked_approval_freshness_is_rechecked(source_runtime, monkeypatch, change):
     from odibi_anchor._dispatcher._spec import spec_action
     from tests._dispatcher.test_work_item_planning import APPROVED, call, review
@@ -1121,6 +1121,16 @@ def test_linked_approval_freshness_is_rechecked(source_runtime, monkeypatch, cha
     elif change == "dependency":
         dependency = call(root, "create", title="New prerequisite", outcome="O")["work_item_id"]
         call(root, "update", item_id, depends_on=[dependency])
+    elif change == "scope":
+        anchor("learning", "safe_stop", status="blocked", reason="Expand scope", output_format="dict")
+        advance(anchor, "replan", plan=planned["plan"], reason="Reopen plan")
+        draft = advance(anchor, "replan", plan={**planned["plan"], "source_paths": ["source.py", "extra.py"]},
+                        reason="Add another file")
+        assert draft["prior_scope"]["fingerprint"] == planned["admission"]["work_item_plan_approval"]["fingerprint"]
+        _fresh_producer(anchor, planned["workflow_id"], risk="high", spec="plan")
+        with pytest.raises(RuntimeError, match="current plan approval|expanded scope"):
+            advance(anchor, "accept_plan")
+        return
     else:
         # Stop the unmodified producer before changing its binding, then replan and reenroll.
         anchor("learning", "safe_stop", status="blocked", reason="Rebind higher rigor plan", output_format="dict")
@@ -1140,6 +1150,15 @@ def test_link_cannot_be_dropped_or_replaced_during_replan(source_runtime):
     without_link = {key: value for key, value in before["plan"].items() if key != "work_item"}
     replanned = advance(anchor, "replan", plan=without_link, reason="Same plan, omitted redundant link")
     assert replanned["plan"]["work_item"] == before["plan"]["work_item"]
+
+
+def test_expanding_an_accepted_scope_raises_the_risk(source_runtime):
+    anchor, _, _ = source_runtime
+    planned = advance(anchor, "accept_plan")
+    plan = {**planned["plan"], "source_paths": ["source.py", "extra.py"]}
+    revised = advance(anchor, "replan", plan=plan, reason="Include extra file")
+    assert revised["plan"]["risk"] == "high"
+    assert revised["admission"] is None
 
 
 def test_stopped_artifact_bytes_need_explicit_adoption(runtime):

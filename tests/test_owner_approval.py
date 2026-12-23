@@ -205,6 +205,46 @@ def test_no_remote_channel_requires_the_in_session_reply(tmp_path, monkeypatch):
     assert request()["channels"] == ["databricks_in_session", "chat_in_session"]
 
 
+def test_installation_inbox_across_processes(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    store = tmp_path / "owner.sqlite3"
+    (tmp_path / "anchor-approvals.toml").write_text(
+        f"channel = 'chat'\ndecision_store = '{store.as_posix()}'\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setenv("ANCHOR_HUMAN_INPUT_STATE_PATH", str(tmp_path / "ignored.db"))
+    monkeypatch.setenv("ANCHOR_SLACK_USER_ID", "ignored")
+    first = request(provider="chat_in_session")
+    assert request(provider="chat_in_session")["request_id"] == first["request_id"]
+    second = request(subject={**SUBJECT, "generation": 8})
+    assert [r["request_id"] for r in human_input.pending_approvals()] == [first["request_id"], second["request_id"]]
+    approved = request(provider="chat_in_session", in_session_approval=first["approval_response"])
+    code = '''
+import sys, json
+from odibi_anchor import human_input, owner_approval
+sys.prefix = sys.argv[1]
+print(json.dumps([owner_approval.request_owner_approval(operation='request_delivery_approval',
+    prompt='Read decision', subject=%r, provider='chat_in_session')['authority_ref'],
+    [r['request_id'] for r in human_input.pending_approvals()]]))
+''' % SUBJECT
+    import json
+    result = subprocess.check_output([sys.executable, "-c", code, str(tmp_path)], text=True,
+                                     env={**os.environ, "ANCHOR_HUMAN_INPUT_STATE_PATH": str(tmp_path / "other.db")})
+    assert json.loads(result) == [approved["authority_ref"], [second["request_id"]]]
+    assert store.exists() and not (tmp_path / "other.db").exists() and not (tmp_path / "ignored.db").exists()
+
+
+def test_installation_refuses_relative_decision_store(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    (tmp_path / "anchor-approvals.toml").write_text("channel='chat'\ndecision_store='relative.db'")
+    with pytest.raises(human_input.HumanInputConfigurationError, match="absolute"):
+        request(provider="chat_in_session")
+
+
 def test_store_migrates_an_existing_database_additively(tmp_path):
     path = tmp_path / "human-input.sqlite3"
     with sqlite3.connect(path) as connection:

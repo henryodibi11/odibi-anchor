@@ -360,6 +360,24 @@ def test_data_only_exception_is_effect_based_and_never_delivery_evidence(tmp_pat
     assert not (tmp_path / "absent.db").exists()
 
 
+@pytest.mark.parametrize("trait", ["destructive", "irreversible", "shared-data"])
+def test_material_data_work_cannot_use_low_risk_exception(tmp_path, trait):
+    profile = normalize_task_profile(legacy_mode="etl", traits=[trait], risk="low")
+    assert profile.risk == "high"
+    with pytest.raises(RuntimeError, match="approved workflow"):
+        enforce_workflow_admission(tmp_path / "absent.db", session_state=SessionState(active_task_profile=profile),
+                                   effects=("data_write",))
+
+
+@pytest.mark.parametrize("mode", ["source_change", "artifact_only", "data_change"])
+def test_no_unlinked_high_risk_admission(mode):
+    from odibi_anchor._dispatcher._workflow_admission import work_item_plan_approval
+
+    with pytest.raises(RuntimeError, match="current plan approval"):
+        work_item_plan_approval({"plan": {"risk": "high", "execution_mode": mode}},
+                                session_state=SessionState(), accepting=True)
+
+
 def test_unbound_data_exception_rejects_resolved_source_effect_before_handler(tmp_path, monkeypatch):
     from odibi_anchor._dispatcher._boot import _ENV
     from odibi_anchor._dispatcher._effects import ActionContract, InvocationSemantics
@@ -399,6 +417,8 @@ def test_planning_task_writes_only_planning_records_without_a_workflow(tmp_path)
         enforce_workflow_admission(tmp_path / "db", session_state=session, effects={"artifact_write"},
                                    artifact_targets=["notebooks/report.md"])
     assert refused.value.code == "workflow_required"
+    assert workflow_packet(tmp_path / "db", session_state=session)["next_step"] == "record_plan_review"
+    session.active_task_profile = normalize_task_profile(legacy_mode="planning", risk="high")
     assert workflow_packet(tmp_path / "db", session_state=session)["next_step"] == "request_plan_approval"
     greenfield = normalize_task_profile(legacy_mode="implementation")
     with pytest.raises(WorkflowError, match="workflow_id"):
