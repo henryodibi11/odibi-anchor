@@ -32,7 +32,8 @@ def delivery(tmp_path, monkeypatch):
             "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "constant", "expected": "result is 2", "method": "pytest",
                           "test_targets": ["tests/test_constant.py"]}]}
-    approve_fixture_plan(producer, plan, monkeypatch)
+    approve_fixture_plan(Path(producer.artifact_root), plan, monkeypatch)
+    producer.linked_work_item = plan["work_item"]
     db = tmp_path / "authority.db"
     baseline = e.collect_artifact_baseline(plan, session_state=producer)
     workflow = w.create_workflow(db, owner=a.workflow_owner(producer), request_id="create", plan=plan,

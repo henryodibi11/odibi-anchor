@@ -56,6 +56,7 @@ def _advance(anchor, command, **kwargs):
 def test_high_risk_candidate_with_more_than_fifteen_planned_files_reaches_qualify(tmp_path, monkeypatch):
     from odibi_anchor._dispatcher._project import project_action
     from odibi_anchor.bootstrap import init
+    from tests._dispatcher.test_workflow_evidence import approve_fixture_plan
 
     home, target = tmp_path / "home", tmp_path / "target"
     home.mkdir()
@@ -92,6 +93,7 @@ def test_high_risk_candidate_with_more_than_fifteen_planned_files_reaches_qualif
             "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "replay", "expected": "Every planned module has VALUE 2", "method": "pytest",
                           "test_targets": ["test_replay.py"]}]}
+    approve_fixture_plan(home / "workspace/projects/replay", plan, monkeypatch)
     workflow_id = anchor("workflow", "create", plan=plan, request_id="replay-create",
                          output_format="dict")["state"]["workflow_id"]
     anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")

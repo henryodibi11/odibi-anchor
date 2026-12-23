@@ -27,12 +27,11 @@ from tests._dispatcher.reviewer import record_for
 from tests.codebase.test_task_authority import fresh_state, result, state
 
 
-def approve_fixture_plan(producer, plan, monkeypatch):
+def approve_fixture_plan(root, plan, monkeypatch):
     from tests._dispatcher.test_work_item_planning import APPROVED, call, review
 
-    root = Path(producer.artifact_root)
     item = call(root, "create", title=plan["goal"], outcome=plan["criteria"][0]["expected"])["work_item_id"]
-    producer.linked_work_item = plan["work_item"] = item
+    plan["work_item"] = item
     for angle in ("problem", "workplan", "conventions", "adversarial"):
         review(root, item, angle)
     with monkeypatch.context() as patch:
@@ -58,7 +57,8 @@ def work(tmp_path, request, monkeypatch):
             "reconciliation": {"requirements": [{"id": "learning", "method": "producer_learning"}]},
             "criteria": [{"id": "constant", "expected": "VALUE is 2", "method": "pytest",
                           "test_targets": ["tests/test_constant.py"]}]}
-    approve_fixture_plan(producer, plan, monkeypatch)
+    approve_fixture_plan(Path(producer.artifact_root), plan, monkeypatch)
+    producer.linked_work_item = plan["work_item"]
     db = tmp_path / "authority.db"
     baseline = collect_artifact_baseline(plan, session_state=producer)
     workflow = create_workflow(db, owner=workflow_owner(producer), request_id="create", plan=plan,

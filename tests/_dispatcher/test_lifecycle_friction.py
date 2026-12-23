@@ -84,6 +84,10 @@ def lifecycle(tmp_path, monkeypatch):
                               "test_targets": list(criteria_targets)}]}
         if baseline:
             plan["criteria"][0]["baseline"] = baseline
+        if risk == "high":
+            from tests._dispatcher.test_workflow_evidence import approve_fixture_plan
+
+            approve_fixture_plan(home / "workspace/projects/alpha", plan, monkeypatch)
         draft = anchor("workflow", "create", plan=plan, request_id="draft", output_format="dict")["state"]
         anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")
         anchor("new_session", name="produce", inline=True, output_format="dict")
