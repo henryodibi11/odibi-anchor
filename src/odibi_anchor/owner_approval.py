@@ -7,8 +7,8 @@ Channels open together and the first valid reply wins:
   ``wait_seconds``; until a reply arrives the result is ``pending``.
 - In-session chat (``provider="chat_in_session"``) or Databricks in-session completes the
   same challenge with the exact reply the owner typed, superseding an open Slack request.
-- Without Slack the result is ``approval_required``: the owner answers in the session. A
-  blocking local dialog is never opened here, so an agent's call never pops up a window.
+- Without Slack the result is ``approval_required``. A trusted host must verify the reply.
+  Plain clients can check the same decision without a reply or a local dialog.
 
 A challenge is single use: once one channel records the exact reply, later replies on any
 channel are refused and the same approved record is returned again.
@@ -109,6 +109,16 @@ def _in_session_channels() -> list[str]:
     return [DATABRICKS_IN_SESSION, CHAT_IN_SESSION] if _databricks_runtime() else [CHAT_IN_SESSION]
 
 
+def portable_guidance(status: str) -> str:
+    if status == "pending":
+        return "Await the authenticated owner reply on the open remote request, then check again without a chat reply."
+    if status == "approval_required":
+        return ("This client cannot verify who typed a reply. Hand the exact subject and challenge to a trusted "
+                "owner host sharing this approval store. After it records the decision, refresh state and recheck "
+                "without in_session_approval. If no trusted channel exists, leave approval pending.")
+    return f"Owner request {status}. Stop; do not retry or switch channels automatically."
+
+
 def _expires_at(record: HumanInputRequest) -> str:
     return datetime.fromtimestamp(record.deadline_at, UTC).isoformat()
 
@@ -122,10 +132,11 @@ def _approved(record: Any, base: dict[str, Any], assurance: str | None) -> dict[
             "response_message_id": record.response_message_id}
 
 
-def _consumed(approval_response: str) -> HumanInputRequest | None:
+def _consumed(approval_response: str, operation: str) -> HumanInputRequest | None:
     """Return the request that already consumed this challenge, if any."""
     for record in human_input.find_human_input_requests(approval_response):
-        if record.status == "answered" and record.response == approval_response:
+        if (record.status == "answered" and record.response == approval_response
+                and record.operation == operation and record.owner_id and record.response_user_id == record.owner_id):
             return record
     return None
 
@@ -201,14 +212,14 @@ def request_owner_approval(
                     "on Databricks)"
                 )
             provider = DATABRICKS_IN_SESSION
+        if in_session_approval is not None and in_session_approval != approval_response:
+            raise OwnerApprovalMismatch(approval_response, _text_mismatch(in_session_approval, approval_response))
+        consumed = _consumed(approval_response, operation)
+        if consumed is not None:
+            return _approved(consumed, base, None)
         if in_session_approval is None:
             return {"status": "approval_required", **base,
                     "channels": [provider], "expires_at": None}
-        if in_session_approval != approval_response:
-            raise OwnerApprovalMismatch(approval_response, _text_mismatch(in_session_approval, approval_response))
-        consumed = _consumed(approval_response)
-        if consumed is not None:
-            return _approved(consumed, base, None)
         selected = human_input_owner.select_owner_approval_provider(
             provider=provider, in_session_approval=in_session_approval,
         )
@@ -221,14 +232,14 @@ def request_owner_approval(
             accept=lambda reply: reply.text == approval_response,
         )
         if record.status != "answered":
-            consumed = _consumed(approval_response)
+            consumed = _consumed(approval_response, operation)
             if consumed is None:
                 raise HumanInputError(f"In-session approval could not be recorded (status {record.status})")
             return _approved(consumed, base, None)
         _supersede(approval_response, except_request_id=record.request_id)
         return _approved(record, base, selected.assurance)
 
-    consumed = _consumed(approval_response)
+    consumed = _consumed(approval_response, operation)
     if consumed is not None:
         return _approved(consumed, base, None)
     try:
@@ -254,7 +265,7 @@ def request_owner_approval(
             return {"status": "declined", **base}
         if record.status == "expired":
             return {"status": "expired", **base}
-        consumed = _consumed(approval_response)
+        consumed = _consumed(approval_response, operation)
         if consumed is not None:
             return _approved(consumed, base, None)
         if record.status != "pending":

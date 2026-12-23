@@ -14,6 +14,19 @@ from odibi_anchor import cli
 from odibi_anchor._recovery import attach_recovery, dispatcher_operation
 
 
+def _transport_args(transport):
+    if transport != 'mcp':
+        return [sys.executable, '-m', 'odibi_anchor.cli', transport]
+    pytest.importorskip('mcp')
+    return [sys.executable, '-c', '''
+import json, sys
+from odibi_anchor.mcp_server import anchor_execute
+for line in sys.stdin:
+    request = json.loads(line)
+    print(anchor_execute(request.pop('action'), request, response_version=2, response_detail='full'))
+''']
+
+
 @pytest.mark.parametrize('transport', ['exec', 'batch', 'shell', 'mcp'])
 def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
     from odibi_anchor._dispatcher._project import project_action
@@ -31,7 +44,7 @@ def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
     before = {p: p.read_bytes() for p in beta.rglob('*') if p.is_file()}
     env.update(ANCHOR_TRUST_DOMAIN='personal', ANCHOR_ROLE='owner')
     calls = [{'action': 'orient'}]
-    args = [sys.executable, '-m', 'odibi_anchor.cli', transport]
+    args = _transport_args(transport)
     if transport == 'exec':
         args.append('orient')
     else:
@@ -43,15 +56,6 @@ def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
             {'action': 'work_item', 'args': ['create'], 'kwargs': {'title': 'Right project', 'outcome': 'Routed'}},
             {'action': 'work_item', 'args': ['approve'], 'kwargs': {'approver': 'owner'}},
         ])
-    if transport == 'mcp':
-        pytest.importorskip('mcp')
-        args = [sys.executable, '-c', '''
-import json, sys
-from odibi_anchor.mcp_server import anchor_execute
-for line in sys.stdin:
-    request = json.loads(line)
-    print(anchor_execute(request.pop('action'), request, response_version=2, response_detail='full'))
-''']
     result = subprocess.run(args, input='' if transport == 'exec' else ''.join(json.dumps(c)+'\n' for c in calls),
                             cwd=tmp_path / 'alpha', env=env, capture_output=True, text=True,
                             encoding='utf-8', timeout=60)
@@ -70,6 +74,56 @@ for line in sys.stdin:
     assert state['project'] == 'alpha'
     assert Path(state['target']) == tmp_path / 'alpha'
     assert (home / 'workspace' / '.active_project').read_text().strip() == 'beta'
+
+
+@pytest.mark.parametrize('transport', ['batch', 'mcp'])
+def test_plain_client_rechecks_an_independent_owner_decision(tmp_path, monkeypatch, transport):
+    from odibi_anchor._dispatcher._project import project_action
+    from odibi_anchor.owner_approval import request_owner_approval
+    from tests._dispatcher.test_work_item_planning import call, review
+
+    home, target = tmp_path / 'home', tmp_path / 'alpha'
+    home.mkdir()
+    target.mkdir()
+    project_action(home, 'create', name='alpha', target=target, output_format='dict')
+    root = home / 'workspace' / 'projects' / 'alpha'
+    item = call(root, 'create', title='Verify counts', outcome='Counts agree')['work_item_id']
+    review(root, item, 'problem')
+    store = str(tmp_path / 'decisions.sqlite3')
+    monkeypatch.setenv('ANCHOR_HUMAN_INPUT_STATE_PATH', store)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('ANCHOR_', 'CW_SLACK_'))}
+    env.update(ANCHOR_HOME=str(home), ANCHOR_PROJECT_ID='alpha', ANCHOR_PROJECT_ROOT=str(target),
+               ANCHOR_TRUST_DOMAIN='personal', ANCHOR_HUMAN_INPUT_STATE_PATH=store,
+               PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+    args = _transport_args(transport)
+
+    def ask(**extra):
+        calls = [{'action': 'orient'}, {'action': 'new_session', 'kwargs': {'name': 'plan', 'inline': True}},
+                 {'action': 'task', 'args': ['Check plan'], 'kwargs': {
+                     'goal': 'Review counts', 'mode': 'planning', 'risk': 'low', 'rigor': 'direct',
+                     'trust_domain': 'personal', 'in_scope': ['One work item'], 'acceptance_criteria': ['Decision saved']}},
+                 {'action': 'work_item', 'args': ['request_plan_approval'], 'kwargs': {
+                     'work_items': [item], 'rigor': 'direct', 'readiness_version': 1,
+                     'provider': 'chat_in_session', **extra}}]
+        result = subprocess.run(args, input=''.join(json.dumps(c)+'\n' for c in calls), cwd=target,
+                                env=env, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        assert len(rows) == len(calls) and all(r['ok'] for r in rows[:-1]), [r.get('error') for r in rows]
+        return rows[-1]
+
+    first = ask()['result']
+    assert first['status'] == 'approval_required' and not first['write_performed']
+    assert [op['purpose'] for op in first['next_operations']] == ['check_again']
+    assert 'in_session_approval' not in first['next_operations'][0]['operation']
+    reply = first['owner_approval']['approval_response']
+    assert ask(in_session_approval=reply)['error']['error_code'] == 'role_required'
+    assert not call(root, 'show', item)['record']['plan_approvals']
+    # The trusted host, never the CLI/MCP client, records the independently observed reply.
+    decision = request_owner_approval(operation='work_item.plan_approval', subject=first['subject'],
+                                      prompt='Approve these counts', provider='chat_in_session', in_session_approval=reply)
+    assert ask()['result']['status'] == 'approved'
+    saved, = call(root, 'show', item)['record']['plan_approvals']
+    assert saved['authority_ref'] == decision['authority_ref'] and saved['assurance'] == decision['assurance']
 
 
 def test_direct_route_never_combines_targets_or_accepts_foreign_write(tmp_path, monkeypatch):

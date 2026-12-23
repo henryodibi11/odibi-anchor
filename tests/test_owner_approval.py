@@ -105,6 +105,18 @@ def test_chat_in_session_approval_is_exact_lower_assurance_and_single_use(slack)
     assert slack.delivered == []
 
 
+@pytest.mark.parametrize("provider", ["chat_in_session", "databricks_in_session"])
+def test_portable_recheck_uses_only_the_recorded_decision(slack, provider):
+    asked = request(provider=provider)
+    assert asked["status"] == "approval_required"
+    assert not slack.delivered
+    approved = request(provider="chat_in_session", in_session_approval=asked["approval_response"])
+    assert request(provider=provider) == approved
+    assert request(provider=provider, subject={**SUBJECT, "generation": 7})["status"] == "approval_required"
+    assert request(provider=provider, operation="other")["status"] == "approval_required"
+    assert not slack.delivered
+
+
 def test_long_prompt_is_shortened_so_approval_still_records(slack):
     long_prompt = "Approve the plan.\n" + "\n".join(f"- finding {i}: " + "x" * 300 for i in range(12))
     response = owner_approval.challenge_for(SUBJECT)[1]
@@ -158,6 +170,10 @@ def test_first_valid_slack_reply_decides(slack, text, status):
         assert result["owner"] == "UOWNER"
         assert result["assurance"] == "remote_authenticated_slack_identity"
         assert result["transport"] == "slack"
+        assert request(provider="databricks_in_session") == result
+    else:
+        assert request(provider="databricks_in_session")["status"] == "approval_required"
+    assert len(slack.delivered) == 1
 
 
 def test_pending_slack_request_expires_after_its_deadline(slack, tmp_path):

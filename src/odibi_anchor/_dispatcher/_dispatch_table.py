@@ -895,9 +895,9 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'Owner approval: the challenge is `APPROVE <64 hex>` (`REVOKE <64 hex>` to revoke). With '
         'Slack configured the request posts once, waits at most `wait_seconds` (0-120, default 45) '
         'and otherwise returns a `workflow_owner_approval` packet with `status: "pending"` and '
-        'copy-ready operations: check again with a new request_id, or complete with '
-        '`provider="chat_in_session"` and `in_session_approval=<approval_response>` once the owner '
-        'typed it in this session (lower assurance; `databricks_in_session` on Databricks). '
+        'a check operation. Use a new request_id. Only a host-assigned owner can submit '
+        '`in_session_approval` with `provider="chat_in_session"` or `databricks_in_session`. '
+        'Plain clients recheck a recorded decision without submitting the challenge text. '
         'Without a remote channel the status is `approval_required`; after `timeout_minutes` it is '
         '`expired`: stop and report that approval is waiting. The first valid reply wins, the '
         'challenge is single use, and only an approved reply changes the workflow.',
