@@ -122,3 +122,75 @@ def test_missing_git_blocks_before_setup(roots, monkeypatch):
     with pytest.raises(ValueError, match="Install Git"):
         onboarding.initialize(home=home, projects_root=root, adapter="amp")
     assert not home.exists()
+
+
+@pytest.mark.parametrize("adapter,filename", [("amp", "AGENTS.md"), ("chatgpt", "AGENTS.md"), ("claude", "CLAUDE.md")])
+def test_custom_resources_and_project_discovery(roots, tmp_path, capsys, adapter, filename):
+    home, root = roots
+    shared = tmp_path / "Agent Resources"
+    args = ["init", "--defaults", "--adapter", adapter, "--home", str(home), "--projects-root", str(root),
+            "--instruction-root", str(shared), "--local-state-root", str(tmp_path / "runtime"), "--project", "alpha"]
+    assert main(args) == 0
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["instruction_root"] == str(shared)
+    assert (shared / ".assistant/skills").is_dir()
+    assert not (home / "instructions").exists()
+    assert f"`{shared.as_posix()}`" in (home / "host/instructions.md").read_text(encoding="utf-8")
+    entry = root / "alpha" / filename
+    assert result["projects"][0]["native_instructions"] == str(entry)
+    assert str(home / "host/agent_bootstrap.py") in entry.read_text()
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["result"]["guidance"] == "unchanged"
+
+    def diagnose():
+        plan = onboarding.doctor(fresh_compute=True, config_path=result["config"], host_id="local", project_id="alpha")
+        step = next(s for s in plan["steps"] if s["step"] == "native_instructions")
+        assert step["client_loaded"] == "unverified"
+        return plan["status"], step["status"]
+
+    assert diagnose() == ("ready", "ok")
+    marker = shared / ".assistant_instructions.md"
+    original = marker.read_bytes()
+    marker.unlink()
+    assert diagnose() == ("blocked", "blocked")
+    marker.write_bytes(original)
+    entry.unlink()
+    assert diagnose() == ("blocked", "blocked")
+    assert not entry.exists()
+    entry.write_text("owner guidance")
+    assert diagnose() == ("blocked", "blocked")
+    assert entry.read_text() == "owner guidance"
+
+
+def test_refuse_unsafe_instruction_roots_and_ambiguous_config(roots, tmp_path):
+    home, root = roots
+    for path in ("relative", root, root / "alpha", home, home / "host", home / "state/child"):
+        with pytest.raises(ValueError):
+            onboarding.initialize(home=home, projects_root=root, adapter="amp", instruction_root=path)
+        assert not home.exists()
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "AGENTS.md").write_text("team guidance")
+    with pytest.raises(ValueError, match="conflict"):
+        onboarding.initialize(home=home, projects_root=root, adapter="amp", instruction_root=shared)
+    assert not home.exists()
+    assert (shared / "AGENTS.md").read_text() == "team guidance"
+    onboarding.initialize(home=home, projects_root=root, adapter="amp")
+    (home / "anchor.toml").touch()
+    with pytest.raises(ValueError, match="Ambiguous"):
+        onboarding.discover(home=home)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Workspace uses POSIX paths")
+def test_workspace_defaults_and_override(tmp_path):
+    user = Path("/Workspace/Users/test@example.invalid")
+    assert onboarding._instructions(user / "tools/anchor", True, None) == user
+    with pytest.raises(ValueError, match="Cannot infer"):
+        onboarding._instructions(Path("/Workspace/Shared/anchor"), True, None)
+    assert onboarding._instructions(Path("/Workspace/Shared/anchor"), True, user) == user
+    with pytest.raises(ValueError, match="Workspace"):
+        onboarding._instructions(user / "anchor", True, tmp_path)
+    assert onboarding._config(tmp_path, workspace=True) == tmp_path / "anchor.toml"
+    (tmp_path / "host").mkdir()
+    (tmp_path / "host/anchor.toml").touch()
+    assert onboarding._config(tmp_path, workspace=True) == tmp_path / "host/anchor.toml"

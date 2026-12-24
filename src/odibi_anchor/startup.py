@@ -1010,6 +1010,7 @@ def _guidance_step(launcher_root: Path, adapter: str) -> dict[str, Any]:
     ]
     facts = {
         "instruction_root": launcher_root.as_posix(),
+        "launcher": plan.get("launcher"),
         "reconcile_status": plan["status"],
         "classification_counts": plan["classification_counts"],
         "drifted_files": [
@@ -1025,6 +1026,34 @@ def _guidance_step(launcher_root: Path, adapter: str) -> dict[str, Any]:
     effect = "none" if plan["status"] == "unchanged" else "bootstrap installs or upgrades unchanged managed files"
     return {"step": "host_guidance", "status": "ok", **facts, "launch_effect": effect,
             "next_operation": None}
+
+
+def _native_step(host, config, target, project_id, guidance):
+    """Check installed bytes without claiming that a client consumed them."""
+    from odibi_anchor.onboarding import _pointer
+
+    root = Path(host["instruction_root"])
+    facts = {"client_loaded": "unverified"}
+    try:
+        entry, _ = _pointer(config.parent, host, target, project_id)
+        if entry is None:
+            entry = root / ".assistant_instructions.md"
+            facts["placement"] = "workspace_user" if root.parent == Path("/Workspace/Users") else "custom"
+        else:
+            facts["placement"] = "project"
+            if not entry.is_file():
+                raise ValueError(f"Missing project instructions at {entry}. Repeat add-project for this route.")
+        facts["path"] = str(entry)
+        required = {entry, config.parent / "instructions.md", config.parent / "agent_bootstrap.py"}
+        if guidance.get("launcher") != str(config.parent / "agent_bootstrap.py"):
+            raise ValueError("Installed instructions do not select this home. Check the host marker and launcher.")
+        if guidance["status"] != "ok" or any(
+            Path(item["path"]) in required for item in guidance["drifted_files"]
+        ):
+            raise ValueError("Check host guidance before relying on the installed instructions")
+    except (ValueError, OSError) as exc:
+        return _error_step("native_instructions", exc, **facts)
+    return {"step": "native_instructions", "status": "ok", **facts, "next_operation": None}
 
 
 def _snapshot_descriptor(
@@ -1244,10 +1273,18 @@ def _fresh_compute_plan(*, config_path: str | os.PathLike[str], host_id: str, pr
     portfolio_target = environment_inputs["ANCHOR_PROJECT_ROOT"]
     launcher_root = Path(host.get("instruction_root") or portfolio_target)
     config = Path(document["path"])
-    discovery = _launcher_discovery(launcher_root, config, adapter)
+    from odibi_anchor.host_setup import HostSetupError
+
+    try:
+        discovery = _launcher_discovery(launcher_root, config, adapter)
+    except (HostSetupError, OSError, ValueError) as exc:
+        steps.append(_error_step("portfolio_discovery", exc, instruction_root=str(launcher_root)))
+        return _finish_plan(plan)
     steps.append({"step": "portfolio_discovery", "config_sha256": document["sha256"],
                   "adapter": adapter, **discovery})
     steps.append(_guidance_step(launcher_root, adapter))
+    if host_id == "local" and host.get("projects_root") and host.get("instruction_root"):
+        steps.append(_native_step(host, config, Path(portfolio_target), project_id, steps[-1]))
     try:
         environment, local_state = _runtime_environment(environment_inputs, adapter=adapter)
     except (OSError, RuntimeError, ValueError) as exc:

@@ -272,6 +272,17 @@ def _legacy_backups(root: Path, *, remote: bool):
     return result
 
 
+def _render_instructions(instructions: bytes, root: PurePath, home: PurePath) -> bytes:
+    return (
+        instructions.replace(
+            b'"<instruction-root>/.assistant/agent_bootstrap.py"',
+            json.dumps(str(home / "agent_bootstrap.py"), ensure_ascii=False).encode(),
+        )
+        .replace(b"`<instruction-root>`", f"`{root.as_posix()}`".encode())
+        .replace(b"](.assistant/", f"]({root.as_posix()}/.assistant/".encode())
+    )
+
+
 def setup_home(
     root: Path,
     *,
@@ -350,10 +361,7 @@ def setup_home(
         f"Canonical bootstrap: `{home}/agent_bootstrap.py`.\n"
     ).encode()
     instructions = desired.pop(root / ".assistant_instructions.md")
-    rendered = instructions.replace(
-        b'"<instruction-root>/.assistant/agent_bootstrap.py"',
-        json.dumps(str(home / "agent_bootstrap.py"), ensure_ascii=False).encode(),
-    ).replace(b"](.assistant/", f"]({root}/.assistant/".encode())
+    rendered = _render_instructions(instructions, root, home)
     desired[home / "instructions.md"] = rendered
     # Genie ingests this native file but does not proactively fetch linked files.
     # Keep the identity marker for discovery and the effective contract inline.
@@ -465,12 +473,12 @@ def setup_home(
         "package_version": __version__,
         "manifest_sha256": legacy._sha256(expected_manifest),
     }
-    common = Path(os.path.commonpath([root, home]))
-    metadata_contents = {str(path.relative_to(common)): data for path, data in desired.items()}
-    metadata_contents[str((home / MANIFEST).relative_to(common))] = expected_manifest
     metadata_before = None
     workspace = legacy._workspace_handles()[0] if remote else None
     if receipt_path is not None and receipt_path.parent.is_dir():
+        common = Path(os.path.commonpath([root, home]))
+        metadata_contents = {str(path.relative_to(common)): data for path, data in desired.items()}
+        metadata_contents[str((home / MANIFEST).relative_to(common))] = expected_manifest
         metadata_before = legacy._workspace_metadata(
             workspace, common, metadata_contents, legacy.workspace_timeout_policy()
         )

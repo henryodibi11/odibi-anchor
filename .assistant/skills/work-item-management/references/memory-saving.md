@@ -317,8 +317,7 @@ result = anchor("memory", query="null handling in dedup")
 
 # Step 2: Keep correct candidates advisory. Use/evaluation counters do not promote;
 # authority requires a typed verifier or separate governed owner requests.
-# If a task-selected memory materially affects work, record its applied
-# disposition/application and evaluate it with retained evidence.
+# Optional feedback for a selection actually used with retained evidence.
 application = anchor("memory", "apply", selection_id="sel_abc123", action="...")
 anchor("memory", "evaluate", application_id=application["application_id"],
    outcome="helpful", evidence={"check": "..."})
@@ -332,7 +331,7 @@ result = anchor("reject", "mem_def456")
 
 | Situation | Action |
 |---|---|
-| Task-selected memory materially affected work | Record applied disposition/application and evidence-backed evaluation; it remains a candidate |
+| Task-selected memory materially affected work | Optionally record application and evidence-backed evaluation via `memory_feedback` at `learning close`; missing feedback stays unknown |
 | Convention changed since entry was saved | `anchor("reject", "entry_id")` + save new |
 | Entry is duplicate of a better one | `anchor("reject", "entry_id")` |
 | Entry was a guess that turned out wrong | `anchor("reject", "entry_id")` |

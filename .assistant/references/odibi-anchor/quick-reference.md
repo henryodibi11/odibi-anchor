@@ -9,7 +9,7 @@ an explicit project ID. `workspace/.active_project` is not routing authority. Ne
 `ANCHOR_HOME` or manually apply portfolio environment values during normal managed startup.
 Unconfigured Databricks doctor returns `portfolio.prepare` as a recovery operation.
 
-Preferred configured startup: run `.assistant/agent_bootstrap.py` in-process with
+Preferred configured startup: run the `agent_bootstrap.py` path returned by setup or fresh-compute doctor in-process with
 `init_globals={"ANCHOR_PROJECT_ID": "<project-id>"}` and retain `STARTUP_PACKET`. The launcher
 resolves the sibling portfolio, exact host, state restore, route, orientation, and copy-ready
 artifact actions. `portfolio prepare` and manual environment application are recovery paths.
@@ -28,18 +28,22 @@ portfolio-wide and uses `load_portfolio_document` plus `write_portfolio(...,
 expected_sha256=document["sha256"])`; never edit the TOML or snapshot storage directly.
 Start a fresh Python process and rerun the managed launcher before the next checkpoint.
 
-Substantial problem: `anchor("problem", "create", title="...")`; capture stable `I*`,
-`H*`, and `E*` entries; resume with `anchor("problem", "resume", "PRB-...")`.
+After reconnecting, verify the bound project and inspect `open_tasks`. Resume interrupted work with `anchor("task_rebind", task_window_id="<exact-id>")`, not `new_session`. Follow `next_operation` within authority.
+
+For new work use `anchor("help", "preset")`. Pass `preset` instead of `mode` and `work_type`; inspect `preset_contract` and `review_minimum` on acceptance. The manual sequence below starts with `investigate` (read-only; add `workflow_id` only for candidate review). Choose `change` for planned source or managed artifacts, `data_change` for bounded data with before/after evidence and rollback, or `problem_solving` for a full-rigor seven-step Problem Record (`problem` or `create_problem=True`). Bind the workflow for implementation.
+
+For low-risk direct fixes on a clean local Git branch, `quick_change` takes exact relative `files` and pytest/command `checks` instead of a draft ID. Check inline `planned` status and `known_bad`, review memory and load skills, edit and register changes, then commit locally with authority. For this or `change` source with only authorized command/pytest criteria on a clean commit, `anchor("learning", "close", run_checks=True, lesson="...", output_format="dict")` captures and checks the candidate, runs preflight and self-review, gates and assesses. Replace `lesson` with `outcome="nothing_reusable_learned"` only if true. Inspect `task_closure` and `review_required`; never infer qualification.
 
 ```
-1. bootstrap         → use installed `launch()` or run `.assistant/agent_bootstrap.py` in-process; retain anchor and structured orientation
+1. bootstrap         → run the configured launcher in-process; retain anchor and structured orientation
 2. structured orientation → inspect returned status and prior gate evidence; task memory is deferred
 3. anchor("new_session", name="feature_name", inline=True) → initialize this logical session
-4. anchor("task", "describe intended work", goal="state intended outcome", mode="analysis",
+4. anchor("task", "describe intended work", goal="state intended outcome", preset="investigate",
            acceptance_criteria=["state how completion will be verified"])
                      → read-only inquiry plus bounded task-aware memory_context selections
    Before implementation: anchor("help", "workflow") → check_plan until ready, create the draft, close the inquiry,
    accept a fresh producer task with workflow_id + explicit project/trust, then accept_plan.
+   Only high-risk workflow plans require current owner plan approval on a reviewed, linked work item.
    A draft or a successful task-window gate grants no source or delivery authority.
 5. review task memory → before source edits, acknowledge bounded selections or none
 6. read requirements → read each SKILL.md in task output's required_skills
@@ -51,6 +55,7 @@ Substantial problem: `anchor("problem", "create", title="...")`; capture stable 
 12. anchor("preflight") → required for Python changes
 13. anchor("test")      → required for Python changes
 14. anchor("review")    → required for changed files
+    Bound producer: commit local Git changes with authority, then workflow implemented and measure criteria.
 15. anchor("gate")      → no args, derives evidence from session state
 16. learning assess → real Observation IDs or `nothing_reusable_learned`
 Repeat for the next independently planned source-change cycle. Gate resets planning.
@@ -59,18 +64,15 @@ guidance review before source edits.
 ```
 
 With an active Databricks Git Folder provider, the producer portion of step 4 must also pass
-`work_type="change", execution_mode="source_change", repository_scope=["src"],
+`preset="change", execution_mode="source_change", repository_scope=["src"],
 accept_unknown_git_state=True`. Scope paths are relative (`["."]` or `["src"]`), never
 absolute. A stale agent must refresh and rerun bootstrap, not use documentation mode.
 
-The workflow progresses through implemented → qualified → approved_for_delivery →
-delivered → delivery_verified. Only matching destination readback completes it.
-Use exact workflow criterion measurements, workflow review, and producer gate/learning
-closure before qualification. Human approval binds the exact candidate and destination;
-no workflow command performs a push, merge, publish, upload or deployment.
+Check measurements, producer closure and workflow review before qualification. Defaults: low/medium `separate_session_declared` (accepted review task in another session), high `separate_session_enforced` (host-assigned). High risk or full rigor excludes `same_session`. Cite files read including a changed file, each criterion once with check, result and reasoning, findings and verdict. No open findings or failed criteria for approval.
 
-Read-only work gathers bounded evidence and synthesizes an answer without manufactured
-edit, test, gate, or learning steps.
+Qualified `local_git_ref` needs readback without delivery approval. Outward delivery requires separate owner approval for exact candidate and destination; no workflow command performs it. Only `delivery_verified` completes the workflow.
+
+Close accepted read-only tasks with `learning close` and a truthful lesson or no-learning outcome; no file checks or gate.
 
 ## Memory Cycle
 
@@ -78,7 +80,7 @@ edit, test, gate, or learning steps.
 automatically retrieves bounded selections with reasons and stable IDs; retrieval is not
 application. Before source edits, report each bounded selection's memory ID, status,
 source/provenance, scope, and reason—or report none. Do not scan the full store or force use.
-If a selection affects work, call `anchor("memory", "apply", selection_id=...,
+Feedback is optional; missing feedback stays unknown. Use `memory_feedback` at close or, for an actual application, `anchor("memory", "apply", selection_id=...,
 action=..., context={...})`, then `anchor("memory", "evaluate", application_id=...,
 outcome="helpful|not_helpful|harmful|superseded", evidence={...})`. Ordinary
 `anchor("memory", query=...)` remains compatible.

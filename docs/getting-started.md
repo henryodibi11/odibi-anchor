@@ -1,6 +1,6 @@
 # Get started with Odibi Anchor
 
-**New to Anchor on Windows, Linux or WSL?** [Set up a local project with `anchor init` (0.4.31)](setup/local.md). Choose an Anchor home and a projects root, then register only the projects you want. You don't need an AI client.
+**New to Anchor on Windows, Linux or WSL?** [Set up a local project with `anchor init`](setup/local.md). Choose an Anchor home and a projects root, then register only the projects you want. You don't need an AI client.
 
 Already have a portfolio? [Inspect it](configuration/portfolio.md) before creating anything.
 

@@ -20,7 +20,7 @@ launcher returns a ready startup packet.
 ## Workflow
 
 1. Identify the exact intended project ID and instruction root. For an existing configured
-   project, run the sibling `.assistant/agent_bootstrap.py` with only
+   project, run the `agent_bootstrap.py` path from setup or fresh-compute doctor with only
    `init_globals={"ANCHOR_PROJECT_ID": "<project-id>"}`. Do not rediscover host, local state,
    durable state, authority, target, or portfolio paths manually.
 2. The managed Databricks launcher checks PyPI before importing Anchor. Follow this decision table:
@@ -30,6 +30,7 @@ launcher returns a ready startup packet.
    | Package missing or version must change | Execute the launcher's exact pinned latest-stable `%pip install` remediation, restart Python once, then rerun the launcher. |
    | Fresh Python process with the correct package | Run the launcher once. Do not reinstall or restart. |
    | Healthy runtime, new logical task | Call `new_session`; do not reinstall, restart, rerun `setup_host`, or re-bootstrap. |
+   | Interrupted task after reconnect | Verify the route and inspect `open_tasks` after launch. Use `task_rebind` with the exact `task_window_id`, not `new_session`. |
    | Initial host setup, released-guidance reconciliation after upgrade, or diagnosed drift | Run `setup_host`, then launch in the current fresh process unless installation itself required a restart. |
 
    After installation, run `dbutils.library.restartPython()` exactly once.
@@ -38,7 +39,9 @@ launcher returns a ready startup packet.
    after ordinary setup, bootstrap, session creation, or task completion.
 3. Inspect `STARTUP_PACKET`: require `status=ready`, the requested project ID and exact target,
    then use its `managed_artifact_actions` for artifact discovery instead of direct traversal.
-4. If no portfolio exists, create a launch-ready PortfolioV1 without manual TOML surgery:
+4. For an approved new private setup, use `anchor init` or `odibi_anchor.onboarding.initialize`. Set `home` and `projects_root`; `discover` only lists candidates. Register explicitly with `add-project`. The project entry is `AGENTS.md` for Amp or Codex compatibility and `CLAUDE.md` for Claude. `--instruction-root` selects shared resources, not an arbitrary filename. For Databricks use a Workspace home below the user root, separate local compute state and a private durable Volume. Check that the full `.assistant_instructions.md` is at the user root. Supply `instruction_root` explicitly if ambiguous. Never overwrite conflicting guidance or infer client consumption from doctor.
+
+   For manual setup with no existing portfolio, create a launch-ready PortfolioV1 without manual TOML surgery:
 
    ```bash
    anchor portfolio scaffold \

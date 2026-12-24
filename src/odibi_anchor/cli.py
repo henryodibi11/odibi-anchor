@@ -79,9 +79,11 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="set up a new private Anchor home; prompt for missing settings")
     init.add_argument("--defaults", action="store_true", help="no prompts; use ~/Repos, amp and personal by default")
-    init.add_argument("--adapter", choices=("amp", "claude", "chatgpt"))
+    init.add_argument("--adapter", choices=("amp", "claude", "chatgpt", "databricks"))
     init.add_argument("--authority")
     init.add_argument("--projects-root", help="existing directory for project lookup, not automatic registration")
+    init.add_argument("--instruction-root", help="absolute shared guidance directory; native filenames follow the adapter")
+    init.add_argument("--local-state-root", help="private runtime directory on local disk")
     init.add_argument("--durable-root", help="optional separate directory for durable snapshots")
     init.add_argument("--project", help="also register one project by name or .")
     add = commands.add_parser("add-project", help="register named directories or . and verify each route")
@@ -641,12 +643,13 @@ def _onboard(ns):
         raise ValueError("Quick setup options cannot be empty")
     home = ns.home or Path.home() / ".odibi-anchor"
     if ns.command == "init":
+        options = dict(instruction_root=ns.instruction_root, local_state_root=ns.local_state_root,
+                       durable_root=ns.durable_root, project=ns.project)
         if ns.defaults:
             return onboarding.initialize(home=home, projects_root=ns.projects_root or Path.home() / "Repos",
-                                         adapter=ns.adapter or "amp", authority=ns.authority or "personal",
-                                         durable_root=ns.durable_root, project=ns.project)
+                                         adapter=ns.adapter or "amp", authority=ns.authority or "personal", **options)
         return onboarding.interactive_setup(home=ns.home, projects_root=ns.projects_root, adapter=ns.adapter,
-                                            authority=ns.authority, durable_root=ns.durable_root, project=ns.project)
+                                            authority=ns.authority, **options)
     if ns.command == "add-project":
         return onboarding.register_projects(*ns.names, home=home, path=ns.path)
     if ns.command == "discover":

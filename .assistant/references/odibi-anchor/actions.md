@@ -162,8 +162,7 @@ result = anchor("import_md")
 Direct memory retrieval applies existing filters before relevance ranking, then returns the
 ranked slice `[offset:offset + limit]`. Pagination metadata is available under `metrics` as
 `total_matches`, `returned_count`, `offset`, `next_offset`, and `has_more`. At task acceptance,
-pass `memory_limit=1..20` to override the default five bounded selections; each returned
-selection still creates a disposition obligation.
+pass `memory_limit=1..20` to override the default five bounded selections. Review the bounded selections; ordinary feedback is optional. Missing feedback stays unknown. Use `memory_feedback` at `learning close` for explicit dispositions and evidence-backed evaluations. Set `not_consulted=True` only if every pending selection went unread and unused.
 
 Structured `learning triage` is the human-attested consolidation boundary. Publishing an
 active lesson/watch projects one idempotent semantic candidate with lineage and retires its
