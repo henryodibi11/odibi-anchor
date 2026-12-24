@@ -161,13 +161,13 @@ Every spec MUST include a **Section 10: Compliance Requirements** block. Without
 ### Source-Change Cycle
 Each coherent implementation boundary maps to the runtime-required source-change cycle;
 one cycle may contain multiple related deliverables:
-  task → [edit files] → anchor("review") → anchor("gate") → truthful learning assessment
+  accepted plan → edits + touched → applicable checks → self-review → authorized local commit where applicable → workflow implemented → measurements → gate → truthful learning assessment
 
-No source-change delivery boundary is complete until anchor("gate") returns with obligations_paid.
+Producer closure does not qualify or deliver the workflow. Require candidate review at `review_minimum`, qualification, separate owner approval for outward delivery, and matching destination readback (`delivery_verified`).
 
 ### Delivery Boundary Closure
 Mark which phases share one coherent source-change boundary and which are independently
-gated. A planning or read-only phase has no manufactured gate or assessment.
+gated. Accepted read-only tasks close learning without a file gate.
 
 | Source-change boundary | Related phases/deliverables | Gate must verify |
 |---|---|---|
@@ -194,7 +194,7 @@ Contrast with a compliance-embedded spec:
 
 | Spec says | Agent does | Result |
 |---|---|---|
-| "Source-change delivery complete when anchor('gate') passes" | Can't deliver changed source without running gate | Compliance enforced at the real boundary |
+| "Workflow delivery requires delivery_verified" | Verifies the authorized destination | Does not mistake a gate for delivery |
 | "Related READMEs share one reviewed docs boundary" | Reviews and verifies the complete coherent change | No arbitrary per-file ceremony |
 | "Acceptance criteria include anchor('gate') passing" | Can't claim done without gate evidence | Delivers with audit trail |
 
@@ -204,15 +204,13 @@ Contrast with a compliance-embedded spec:
 ```markdown
 ## 10. Compliance Requirements
 Declare the phases that form each coherent source-change delivery boundary.
-Before crossing such a boundary, review and verify the complete change, pass anchor("gate"),
-and close the resulting learning assessment truthfully.
+Review the complete change, capture and measure the candidate, pass anchor("gate"), and assess learning truthfully. Require workflow review, qualification and verified delivery separately.
 ```
 
 **For a single-feature spec:**
 ```markdown
 ## 10. Compliance Requirements
-This spec maps to one feature cycle: task → edit → review → gate → truthful assessment.
-Acceptance: anchor("gate") passes with obligations_paid covering all modified files.
+This spec maps to one feature cycle. Capture and measure the candidate before gate and learning closure. Verify candidate review, qualification and authorized delivery separately.
 ```
 
 **For a multi-README or multi-tool docs spec:**
@@ -220,7 +218,7 @@ Acceptance: anchor("gate") passes with obligations_paid covering all modified fi
 ## 10. Compliance Requirements
 Treat related README edits as one coherent docs delivery unless the Spec defines an
 independent approval or runtime boundary. Validate examples, review the complete change,
-then gate and assess once at that boundary.
+then capture and measure the candidate before gate and assessment. Check workflow review, qualification and delivery separately.
 ```
 
 ---

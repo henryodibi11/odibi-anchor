@@ -2,6 +2,11 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.32] - 2026-12-24
+
+- Quick setup accepts `instruction_root` (`--instruction-root`). New Databricks homes keep their launcher and portfolio directly in the home and install inline instructions at the Workspace user root by default. Existing layouts stay in place.
+- Fresh-compute doctor checks the registered project's native instructions separately from live client use. Shared guidance now points to the configured resources and teaches task presets, rebind, review evidence, approval and learning closure.
+
 ## [0.4.31] - 2026-12-24
 
 - Set up a private home with `anchor init`, inspect directories with `discover`, and explicitly register projects with `add-project`. `list-projects` reads the configured targets. The same operations are available in `odibi_anchor.onboarding`.

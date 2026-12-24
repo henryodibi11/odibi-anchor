@@ -184,6 +184,34 @@ def test_instructions_are_concise_provider_neutral_routing_contract():
     assert not any(fragment in lowered for fragment in prohibited)
 
 
+def test_canonical_and_reference_workflows_cover_current_preset_boundaries():
+    from odibi_anchor.planning.presets import PRESETS
+
+    references = ROOT / ".assistant" / "references" / "odibi-anchor"
+    for path in (ROOT / ".assistant_instructions.md", references / "quick-reference.md", references / "workflow.md"):
+        text = path.read_text(encoding="utf-8")
+        for token in (*PRESETS, "preset_contract", "task_rebind", "next_operation", "seven-step Problem Record",
+                      "run_checks=True", 'anchor("learning", "close"', "memory_feedback", "review_minimum",
+                      "separate_session_declared", "separate_session_enforced", "same_session",
+                      "Only high-risk workflow plans", "local_git_ref", "delivery_verified"):
+            assert token in text, (path, token)
+        assert "re-bootstrap and start a fresh task" not in text
+        assert "reviewer_authentication=none" not in text
+
+
+def test_databricks_contract_has_room_for_long_instruction_and_home_paths():
+    from pathlib import PurePosixPath
+
+    from odibi_anchor.host_home import MARKER, _render_instructions
+
+    root = "/Workspace/Users/" + "long-owner-" * 12 + "@example.invalid/" + "team-folder/" * 20
+    home = root + "managed-home/" * 28 + "anchor"
+    text = (ROOT / ".assistant_instructions.md").read_bytes()
+    rendered = _render_instructions(text, PurePosixPath(root), PurePosixPath(home)).decode()
+    assert "<instruction-root>" not in rendered
+    assert len(MARKER + json.dumps(home) + " -->\n" + rendered) <= 20_000
+
+
 def test_host_entrypoints_route_applicable_repository_guidance_to_canonical_contract():
     instructions = (ROOT / ".assistant_instructions.md").read_text(encoding="utf-8")
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -1873,15 +1901,16 @@ def test_bootstrap_instructions_and_entrypoint_cannot_drift():
             workflow,
             thread,
             quick,
-            (ROOT / "README.md").read_text(),
-            (ROOT / "docs" / "guides" / "quickstart.md").read_text(),
+            (ROOT / "README.md").read_text(encoding="utf-8"),
+            (ROOT / "docs" / "guides" / "quickstart.md").read_text(encoding="utf-8"),
         )
     )
 
     assert entrypoint.is_file()
     assert launcher.is_file()
     assert "agent_bootstrap.py" in instructions
-    assert 'bootstrap_path = "<instruction root>/.assistant/agent_bootstrap.py"' in workflow
+    assert 'bootstrap_path = "<absolute launcher path returned by setup>"' in workflow
+    assert "launch_inputs.launcher" in workflow
     assert workflow.count("runpy.run_path(") == 2
     assert "re-run `init()`" not in workflow
     assert "same persistent Python process" in instructions

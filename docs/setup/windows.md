@@ -1,6 +1,6 @@
 # Set up Anchor on Windows
 
-For a new installation, use the [interactive PowerShell setup (0.4.31)](local.md) instead of this manual 0.4.30 demo.
+For a new installation, use the [interactive PowerShell setup](local.md) instead of this manual 0.4.30 demo.
 
 Start in a normal PowerShell window. This walkthrough creates a disposable project in your user folder, installs Anchor 0.4.30 privately and verifies the project it opens. You don't need Docker, administrator access to run Anchor, an AI subscription or a running MCP server.
 

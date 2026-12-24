@@ -9,10 +9,10 @@ with exact commands, expected outputs, and failure recovery.
 
 ## The Delivery Sequence
 
-Execute these in order. Each step has a hard gate — skipping causes RuntimeError.
+For a bound file-changing producer, follow the manual sequence below or use the eligible `learning close` path in `../odibi-anchor/workflow.md`. Gate and assessment close task obligations, not workflow review, qualification or delivery.
 
 ```
-task → edit → touched → preflight → test → review → gate → truthful assessment
+accepted plan → known_bad before Python edits → edit → touched → applicable checks → review → authorized local commit where applicable → workflow implemented → criterion measurements → gate → truthful assessment
 ```
 
 ### Step 1: Self-Review (REQUIRED before gate)
@@ -35,7 +35,7 @@ result = anchor("review")
   - Preflight passed (0 issues)
   - Tests passed (12/12)
 ## Suggested Next Actions
-  - MUST: Run anchor('gate') to finalize delivery.
+  - Capture and measure the candidate before gate.
 ```
 
 **If review shows issues:** Fix them NOW. Do NOT proceed to gate with unresolved findings.

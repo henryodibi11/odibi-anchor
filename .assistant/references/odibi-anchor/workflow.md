@@ -11,15 +11,12 @@ discovers the sibling portfolio and exact matching host, reconciles guidance, re
 state, binds, orients, and emits managed artifact actions. The source-checkout path remains a
 development compatibility route, not a requirement for installed use.
 
-Run `.assistant/agent_bootstrap.py` accompanying these instructions in the same persistent
-Python process that will make later `anchor()` calls. In a source-checkout topology it delegates
-to the repository-root development bootstrap; in an installed managed host it owns portfolio
-startup directly:
+Use the `launcher` returned by setup or `launch_inputs.launcher` from fresh-compute doctor in the same persistent Python process that will make later `anchor()` calls. The launcher lives beside `anchor.toml` in a managed home. Only legacy layouts and source checkouts use `.assistant/agent_bootstrap.py`. In a source checkout it delegates to the repository-root development bootstrap.
 
 ```python
 import runpy
 
-bootstrap_path = "<instruction root>/.assistant/agent_bootstrap.py"
+bootstrap_path = "<absolute launcher path returned by setup>"
 namespace = runpy.run_path(
     bootstrap_path,
     init_globals={"ANCHOR_PROJECT_ID": "<project-id>"},
@@ -113,7 +110,7 @@ the accepted task and active project/trust scope. Before source edits, review an
 only those selections: report each stable memory ID with status, source/provenance, scope,
 and match reason, or explicitly report no selections. Exposure is not use or correctness;
 memory remains advisory. Do not replace this bounded review with a full-store scan or force
-an irrelevant selection. Record actual use and evidence-backed feedback explicitly:
+an irrelevant selection. Optional example for actual use with supporting evidence:
 
 ```python
 application = anchor("memory", "apply", selection_id="sel_...", action="...", context={...})
@@ -392,19 +389,27 @@ result = anchor("problem", "update", "PRB-2026-0001", evidence={"source": "...",
 result = anchor("problem", "resume", "PRB-2026-0001")
 ```
 
-The record frames the supported decision and boundaries, disaggregates material branches
-when complexity warrants, prioritizes uncertainty, plans the smallest sufficient confirming
-and disconfirming evidence, analyzes sourced evidence, and synthesizes recommendations,
-residuals, and reversal conditions. Use `link_spec` only when a recommendation produces
+Use one seven-step Problem Record for `problem_solving`:
+
+1. Define the problem, decision and boundaries.
+2. Build an issue tree with stable issue IDs.
+3. Prioritize branches by impact and uncertainty.
+4. Create a hypothesis-driven workplan with confirming and disconfirming checks.
+5. Conduct analysis and capture sourced evidence against hypotheses.
+6. Synthesize findings, conflicts and residual uncertainty.
+7. Communicate the recommendation, tradeoffs and reversal conditions.
+
+Use `link_spec` only when a recommendation produces
 an implementation contract; inconclusive investigations can close without a spec.
 
-Tasks can create or resume the record directly:
+Tasks can create or resume the record directly. These are distinct tasks; close planning and prepare the implementation workflow before the second:
 
 ```python
 task = anchor("task", "investigate order export latency", goal="choose a remedy",
-          mode="analysis", create_problem=True)
+          preset="problem_solving", create_problem=True, output_format="dict")
 task = anchor("task", "implement accepted remedy", goal="reduce p95 latency",
-          mode="implementation", problem="PRB-2026-0001")
+          preset="problem_solving", problem="PRB-2026-0001", execution_mode="source_change",
+          workflow_id=workflow_id, output_format="dict")
 spec = anchor("spec", "from_problem", "PRB-2026-0001", name="EXPORT_THROUGHPUT")
 ```
 
@@ -1029,7 +1034,7 @@ No gate-wide or exposure-based bulk confirmation occurs.
 - **Session context**: Captured at boot — DBR version, Spark version, cluster name, notebook path
 - **Timing**: Every `anchor()` call timed automatically; accessible via `anchor("session_files")`
 
-- **Structured learning**: `anchor("learning", "capture|assess|safe_stop|list|show|insights|triage|export|backup", ...)`.
+- **Structured learning**: `anchor("learning", "close|capture|assess|safe_stop|list|show|insights|triage|export|backup", ...)`.
   Capture, gate, or closure assessment creates the task's local SQLite obligation as needed,
   so observations can be recorded when encountered. Assessment uses real Observation IDs or
   `nothing_reusable_learned`. State is local—no cloud replication.
@@ -1039,10 +1044,8 @@ No gate-wide or exposure-based bulk confirmation occurs.
 Fill everything Anchor asks for and follow `next_operation`; the owner is needed only to
 approve a plan, approve a delivery, decide pending lessons, or resolve a real blocker.
 
-- Mode contract: an accepted task carries `mode_contract` (also `anchor("help", "mode", "<mode>")`):
-  required fields, records to write, accepted criteria, the review its rigor requires, and
-  the owner touchpoints. Documentation in a repository is `mode="documentation"` with
-  `execution_mode="source_change"`; pipeline or configuration work is `mode="pipeline"`.
+- Choose `preset` with `anchor("help", "preset")` instead of supplying `mode` or `work_type`. Check `preset_contract`, `mode_contract`, workflow status and `launch_requirements` before acting. Use `investigate` to draft, `change` for planned source (including repository docs) or managed artifacts (`execution_mode="artifact_only"`), `data_change` for bounded data, and `problem_solving` for full rigor. Bind implementation to the exact workflow. A data plan needs before/after evidence and rollback; it does not authorize arbitrary SQL or qualify data writes.
+- `quick_change` creates its own workflow for low-risk direct work on a clean local Git branch. Provide exact relative `files` (no directories or links) and nonempty `checks` with `id`, `expected` and `method` (`pytest` with `test_targets` or `command` with `argv`). Omit `workflow_id` and `repository_scope`. Check `planned` and returned `known_bad` before edits. Register external edits with `touched`. Restore scope safely or replan at high risk with owner approval; never silently broaden it.
 - Criteria: `pytest` (test targets), `command` (the plan's `argv`, run without a shell in the
   target root; measured by `anchor("test", workflow_criterion=id)` with no target), `review`
   (satisfied by the workflow review; an open finding fails it) and `artifact_sha256`. Never
@@ -1052,24 +1055,18 @@ approve a plan, approve a delivery, decide pending lessons, or resolve a real bl
   records which one ran.
 - Rigor: `direct` 1 plan review, `compact` 2 with distinct angles, `full` 4 with distinct angles
   including `adversarial` and an independent delivery review.
-- Planning records: a `planning` task needs no workflow; it writes only planning records and the
-  owner approves the plan. Write the Problem Record, `spec create`/`update` with `content`, and one
+- Planning records: a `planning` task needs no workflow; it writes only planning records. Write the Problem Record, `spec create`/`update` with `content`, and one
   work item per pull request with `depends_on`. Reviewers' verdicts go on the item with
   `work_item review` (bound to its fingerprint); `work_item next` gives the ready items;
-  `work_item request_plan_approval` asks the owner once the reviews satisfy the rigor.
-- Owner approval (plan, delivery, revocation, memory activation): the call posts to Slack when
-  configured and returns `pending` instead of blocking; without Slack it returns
-  `approval_required`. Show the owner the exact `approval_response`, and when they reply in the
-  session call again with `provider="chat_in_session"` and `in_session_approval` set to their
-  exact reply. The first valid reply on any channel wins; after `timeout_minutes` the request
-  expires and you report that approval is waiting.
+  `work_item request_plan_approval` asks the owner for a high-risk plan once reviews satisfy the rigor.
+- Workflow approval: a configured remote request may post to Slack. For `pending`, use the returned check, never duplicate the request. For `approval_required`, only a trusted host can attest an observed owner reply. Plain clients cannot submit copied challenge text. Leave the decision outstanding without a trusted channel. Stop on refusal, expiry or mismatch; never switch channels or replay a reply. After approval refresh status and follow `next_operation` within authority.
 - Lessons: `gate` and `learning assess` results carry `pending_owner_decisions`. List them in the
   report with their options; record the owner's decisions with the copy-ready operations.
 
 ## Fresh workflow authority and legacy recovery
 
 Fresh source-capable tasks require an explicitly bound managed project, an explicit
-`trust_domain`, and a `workflow_id`. This includes profiles permitting both source
+`trust_domain`, and a `workflow_id` (created inline for `quick_change`). This includes profiles permitting both source
 and data writes. Substantive `artifact_only` tasks require the same authority.
 The lightweight artifact path requires `risk="low"`, `rigor="direct"`, and no
 material/critical assurance escalation (T2/T3). It is for genuinely bounded trivial
@@ -1077,7 +1074,7 @@ work, not a way to relabel substantive work. Standalone `init(root=...)` remains
 but is not sufficient authority for new source work. Neither project nor trust
 identity is inferred from a directory name, login, previous selection, or mode.
 
-Bind the existing authorized project with `init(project=...)`, declare its trust
+Bind the existing authorized project through the managed launcher, declare its trust
 domain on the task (or through the configured `ANCHOR_TRUST_DOMAIN`), and create a
 bounded workflow plan in a read-only investigation task using `anchor("workflow", "create", ...)`.
 The governance event does not grant artifact or source edit permission. Close the
@@ -1089,14 +1086,13 @@ on a fresh source or substantive artifact task, then accept the plan before edit
 project still requires separate owner approval. This migration does not authorize
 plain non-Git source edits or any external delivery action.
 
-For a source workflow linked to a work item, `accept_plan` requires that item's current
-`request_plan_approval` record. Source workflow creation copies the planning task's
+Only high-risk workflow plans require a linked, reviewed work item and its current owner `request_plan_approval` record before `accept_plan`. Low and medium risk do not wait for workflow plan approval, even if linked. Other authority requirements still apply. Source workflow creation copies the planning task's
 `work_item` into `plan.work_item`; an explicitly supplied link must agree. A producer's
 task link also counts (including older workflows). Replans retain the link; a different
-item or execution mode needs a separate workflow. Standalone workflows with no declared
+item or execution mode needs a separate workflow. Lower-risk workflows with no declared
 item remain supported; Anchor does not infer a link from agent prose.
 
-Admission retains the existing approval ID, work-item fingerprint/dependencies, approved
+High-risk admission retains the existing approval ID, work-item fingerprint/dependencies, approved
 plan hash, specification digest and original assurance. It creates no second approval.
 Source writes, candidate collection, measurement, review, qualification and delivery
 preparation recheck it. Changed material/dependencies/spec bytes, a blocking review, or
@@ -1137,20 +1133,18 @@ or pytest options, and must resolve inside the target root at execution. Measure
 retain exact candidate/plan and interpreter/environment identity, with before/after
 checks. This is not host-attested execution: arbitrary test/command code can consult
 external resources, imports, plugins or services; a zero exit code proves only the
-planned invocation's observed exit. Review findings remain agent judgment with
-`reviewer_authentication=none`. Chat owner approvals retain their lower-assurance
-assertion label; host hooks and authenticated owner-message capture remain adapters.
+planned invocation's observed exit. Review findings remain judgment, not proof of reviewer identity.
 
 Producer sequence: implement and register paths, applicable focused checks and ordinary review,
-then `workflow implemented` with current generation/new request ID before gate or learning.
+then commit local Git changes with authority and run `workflow implemented` with current generation/new request ID before gate or learning.
 Measure every criterion: pytest uses exact `workflow_criterion` and planned targets; command
 uses `test(workflow_criterion=...)` without a target; hashes use `workflow check_artifact`.
-Retain truthful workflow review: every open finding blocks, including minor findings. Only
-approving work-item reviews allow nonblocking open minors. High-risk/full-rigor native review
-instead requires closing the producer with gate/learning before a separate accepted read-only
-reviewer bound to the exact candidate. Host exact-tree code review, when required, still comes
-before producer gate and does not supply native reviewer-task authority. After producer closure
-and required review, qualify; task closed/qualified is not delivery approved/executed/verified.
+Check the effective `review_minimum` before editing. Defaults: low/medium `separate_session_declared` (close producer, then a different session with an accepted `investigate` task bound by `workflow_id` to this candidate); high `separate_session_enforced` (trusted host reviewer assignment, not another process). High risk or full rigor always requires at least declared separation. `same_session` counts only when policy permits. A configured `human` minimum cannot be met by ordinary agent review. If unavailable, leave qualification pending. Required host exact-tree review still precedes producer gate and cannot replace workflow review.
+
+Record workflow `review` with `verdict` (approve/reject), unique relative `files_read` including a changed file, `criteria` covering every `criterion_id` exactly once with `checked`, `result` (pass/fail) and `reasoning`, and `findings` (summary, status open/resolved, reasoning). Any open finding or failed criterion prevents approval. Even a satisfied review below minimum cannot qualify. Repeat affected checks and review on a changed candidate.
+
+After producer closure and sufficient review, `qualify`. For qualified `local_git_ref`, verify the authorized local branch/tag via `verify_delivery` without delivery approval. This never authorizes a push. For outward delivery obtain separate owner approval for the exact candidate and destination, perform only the authorized operation, then verify destination readback. Only `delivery_verified` completes the workflow.
+
 Observe as work proceeds, but do not capture/assess learning before candidate capture. Assess
 genuine observation IDs as `observations_recorded`, or `nothing_reusable_learned`. If gate is
 unavailable, assess then `learning safe_stop`; before candidate capture use direct `safe_stop`
@@ -1218,7 +1212,7 @@ a clean worktree accept a fresh producer with the same `workflow_id` and risk, m
 revision, and run `workflow implemented`. It replaces the closed producer's candidate,
 keeps the old one in history and in `superseded_candidates`, drops its measurements and
 review, and still measures scope from the original plan admission. Remeasure every
-criterion, record a new review, close the new producer, then `qualify`. While the old
+criterion, close the new producer, obtain fresh separate review, then `qualify`. While the old
 producer is open, rebind it and run `implemented` there instead.
 
 Replanning invalidates the old accepted binding. Context and canonical handoff
@@ -1286,13 +1280,17 @@ dump locals/environment, suppress failure, continue, or retry blindly.
 
 ### Task rebind and continuation
 
-After a restart, call `anchor("task_rebind")` first. If several exact-owner tasks are open, use
+After a restart, bootstrap once, verify the route and inspect `open_tasks`. To resume interrupted work call `anchor("task_rebind")` before `new_session`. If several exact-owner tasks are open, use
 the reported `anchor("task_rebind", task_window_id="<exact-id>")`. Dirty-task adoption remains
 an authenticated exception. For an intentional continuation after the prior task closed, omit
 `new_session` and pass `continuation=True`; Anchor creates a fresh task window. That is
 replacement-task creation, not durable rebinding.
 
 ### Close, stop, or hand off a task
+
+Use `anchor("learning", "close", lesson="...", output_format="dict")` or replace `lesson` with `outcome="nothing_reusable_learned"` when true. It runs the required gate then assessment. Optional `memory_feedback` records supported dispositions and evaluations; missing feedback stays unknown. Use `not_consulted=True` only if every pending selection was unread and unused.
+
+For `quick_change` or `change` source on a clean local commit with only authorized command/pytest criteria, `run_checks=True` captures the candidate, measures checks, runs preflight and self-review before gate. Supply `review` only for a genuine same-session review. Follow `review_required` for outstanding review. Check failures leave work open; inspect `task_closure` and `next_operation` before retrying because steps persist separately. Inspect `workflow trail` by `task_window_id` or `workflow_id` for retained evidence.
 
 Saying "done" does not close a task. While a task is active, `operating_protocol.task_closure`
 reports its `task_window_id`, `state` (`open` or `closed`), the `remaining` obligations, and the

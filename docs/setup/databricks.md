@@ -1,5 +1,7 @@
 # Set up Anchor in a personal Databricks workspace
 
+For a new installation, read the prerequisites below and use the [quick notebook setup](local.md#python-and-notebooks) instead of the manual walkthrough. Both install the full instructions at the Workspace user root. Choose one setup, not both.
+
 Use a notebook to install Odibi Anchor **0.4.30**, create a project called `personal-work`,
 and verify that Anchor opens the right folder. You can start with a plain Workspace folder.
 You don't need Git to analyze a project or maintain Anchor-managed records.

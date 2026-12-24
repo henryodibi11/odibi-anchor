@@ -23,8 +23,7 @@ closure—requires explicit bounded approval. Planning or “prepare this for As
 draft, not publish. A request naming the exact reviewed write set can approve that set;
 it does not authorize later unrelated mutations.
 
-`anchor("work_item")` writes only local managed artifacts. It never invokes a provider.
-External tools remain separately permissioned. `anchor("work_item", "approve", ...)`
+Work-item drafts are local. `request_plan_approval` may contact the owner through the configured channel. Only high-risk workflow plans require current plan approval on a reviewed, linked item, even for private work. This does not approve outward delivery. External tools remain separately permissioned. `anchor("work_item", "approve", ...)`
 records approval only after it exists in the conversation; it does not manufacture it.
 
 ## Decide the artifact depth

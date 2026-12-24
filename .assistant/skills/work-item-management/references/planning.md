@@ -10,15 +10,12 @@ proportionality contract in `../SKILL.md`.
 
 | Situation | What to do |
 |---|---|
-| Multi-file feature | `anchor("task", "description", goal="...", mode="implementation")` |
-| Single-file fix | `anchor("task", "description", goal="...", mode="implementation")` |
-| Bug fix | `anchor("task", "description", goal="...", mode="debugging")` |
-| Data pipeline work | `anchor("task", "description", goal="...", mode="implementation")` |
-| Refactoring | `anchor("task", "description", goal="...", mode="implementation")` |
-| Test writing | `anchor("task", "description", goal="...", mode="testing")` |
-| "Quick fix" | `anchor("task", "description", goal="...", mode="implementation")` |
-| New tool / empty directory | `anchor("task", "description", goal="...", mode="greenfield")` |
-| Already started without planning | **STOP** — plan now, then resume |
+| Investigate or draft a plan | `preset="investigate"` without a workflow ID |
+| Low-risk direct fix on a clean local Git branch | `preset="quick_change"` with exact `files` and pytest/command `checks`; verify inline plan before editing |
+| Planned source or managed artifact work | `preset="change"` with `workflow_id`; use `execution_mode="artifact_only"` for managed artifacts |
+| Bounded data work | `preset="data_change"` with `workflow_id`, before/after evidence and rollback |
+| Full-rigor seven-step Problem Record | `preset="problem_solving"` with `problem` or `create_problem=True`; bind workflow for implementation |
+| Interrupted work | Rebind the exact open task; never absorb existing edits into a fresh task |
 
 For write work, use `anchor("task")` with the fields relevant to the task and runtime contract.
 Scale the reasoning depth according to the proportionality tiers in `../SKILL.md`.
@@ -78,15 +75,15 @@ Based on the task, load the appropriate mode-specific planning skill and execute
 | Upgrading library, migrating API, changing framework | [migration](migration.md) | Old→new mapping, usage inventory, breaking changes |
 | New tool/library from scratch (greenfield) | [greenfield](greenfield.md) | Test corpus, domain research, library benchmark, edge cases |
 
-**Execute the skill's evidence checklist BEFORE calling `anchor("task")`.**
+Gather substantive evidence in an accepted `investigate` task. Check and create the workflow draft there and close the inquiry before starting a fresh producer session.
 The evidence you gather becomes your `known_facts`, `constraints`, and `acceptance_criteria`.
 
 ### Step 4: Call `anchor("task")` with Relevant Context
 
 ```python
-anchor("task", "description",
+task_result = anchor("task", "description",
     goal="...",
-    mode="implementation",  # or "debugging", "testing"
+    preset="change", workflow_id=workflow_id, output_format="dict",
     known_facts=[
         "Target file: src/module.py (read at step 3)",
         "Function signature: def process(df: DataFrame) -> DataFrame",
@@ -107,7 +104,7 @@ anchor("task", "description",
 )
 ```
 
-Provide the fields needed for a truthful, ready plan; do not add irrelevant content to fill a quota.
+Use the draft's actual criteria. Inspect `preset_contract` and `review_minimum`; follow `next_operation` and `accept_plan` before edits. Only high-risk workflow plans require current owner approval of a reviewed, linked work item. Other required permissions still apply.
 
 Once `anchor("task")` returns an accepted task, review only its bounded `memory_context` before
 source edits. Acknowledge selected IDs and metadata or an empty selection set; do not substitute

@@ -4,7 +4,7 @@ Odibi Anchor is a provider-neutral reliability and evidence layer for engineerin
 
 Odibi Anchor requires Python 3.11 or newer and is licensed under Apache-2.0.
 
-**New local installation?** Follow the [0.4.31 fast path](docs/setup/local.md) for Windows, Linux or WSL.
+**New local installation?** Follow the [quick setup](docs/setup/local.md) for Windows, Linux or WSL.
 `anchor init` asks where to keep Anchor's own files and where to look for projects.
 `anchor discover` lists folders without registering them. Choose one with `anchor add-project example`
 (replace `example` with its name), then check `anchor list-projects`.
