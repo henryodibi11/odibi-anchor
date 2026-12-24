@@ -1,10 +1,12 @@
 # Set up Anchor on Windows
 
+For a new installation, use the [interactive PowerShell setup (0.4.31)](local.md) instead of this manual 0.4.30 demo.
+
 Start in a normal PowerShell window. This walkthrough creates a disposable project in your user folder, installs Anchor 0.4.30 privately and verifies the project it opens. You don't need Docker, administrator access to run Anchor, an AI subscription or a running MCP server.
 
 ## 1. Check the prerequisites
 
-Install [64-bit Python](https://www.python.org/downloads/windows/) with the Python launcher and [Git for Windows](https://git-scm.com/download/win) if missing. Reopen PowerShell after installation. Anchor requires Python 3.11 or later. The example uses 3.12. Git is for source work, not required for this first read-only exercise.
+Install [64-bit Python](https://www.python.org/downloads/windows/) with the Python launcher and [Git for Windows](https://git-scm.com/download/win) if missing. Reopen PowerShell after installation. Anchor requires Python 3.11 or later. The example uses 3.12. Orientation needs Git on PATH even if the sample folder isn't a Git checkout.
 
 ```powershell
 py -3.12 --version

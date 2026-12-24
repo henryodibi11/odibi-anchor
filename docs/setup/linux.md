@@ -1,5 +1,7 @@
 # Set up Anchor on Linux or WSL
 
+For a new installation, use the [interactive Bash setup (0.4.31)](local.md) instead of this manual 0.4.30 demo.
+
 Use Bash as your normal user. This walkthrough installs Anchor 0.4.30 in a new virtual environment and opens a sample project without an AI client. Docker is optional. If using a container, keep the whole demo on private persistent storage if you want it to survive container removal.
 
 ## 1. Check Python, venv and Git

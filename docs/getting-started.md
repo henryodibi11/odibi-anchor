@@ -1,8 +1,10 @@
 # Get started with Odibi Anchor
 
-Start with **one disposable project**. You'll tell Anchor which folder to open, record what you found there, then recover that evidence in another process. You can do this before connecting an AI client.
+**New to Anchor on Windows, Linux or WSL?** [Set up a local project with `anchor init` (0.4.31)](setup/local.md). Choose an Anchor home and a projects root, then register only the projects you want. You don't need an AI client.
 
-## Choose your environment
+Already have a portfolio? [Inspect it](configuration/portfolio.md) before creating anything.
+
+## Manual walkthroughs and Databricks
 
 | Where the work runs | Start here |
 | --- | --- |
@@ -10,7 +12,7 @@ Start with **one disposable project**. You'll tell Anchor which folder to open, 
 | Linux, including Ubuntu in WSL | [Install and reconnect in Bash](setup/linux.md) |
 | Personal Databricks workspace | [Notebook setup, durable storage and relaunch](setup/databricks.md) |
 
-Use **one** path. The local examples use Anchor 0.4.30, a private virtual environment and a folder called `anchor-demo`. The notebook has its own launcher and recovery steps. Already have a portfolio? [Inspect it](configuration/portfolio.md) before creating anything.
+Use **one** path. The manual local walkthroughs and tutorials below use Anchor 0.4.30, a private virtual environment and a disposable `anchor-demo` folder. They're alternatives to `anchor init`, not steps to run after it. The notebook has its own launcher and recovery steps.
 
 ## Learn the local workflow
 

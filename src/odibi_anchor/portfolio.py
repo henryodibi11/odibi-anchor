@@ -73,7 +73,7 @@ def portfolio_schema() -> dict[str, Any]:
         "hosts": {
             "key": "safe_id",
             "required": ["adapter", "local_state_root"],
-            "optional": ["instruction_root", "durable_root", "package_version"],
+            "optional": ["instruction_root", "durable_root", "package_version", "projects_root"],
             "adapters": sorted(_ADAPTERS),
             "package_version": {
                 "format": "exact stable release MAJOR.MINOR.PATCH, for example 0.3.24",
@@ -262,12 +262,12 @@ def _structural(portfolio: Any) -> dict[str, Any]:
         host = _table(host_value, f"hosts.{host_id}")
         _check_keys(
             host,
-            {"adapter", "local_state_root", "instruction_root", "durable_root", "package_version"},
+            {"adapter", "local_state_root", "instruction_root", "durable_root", "package_version", "projects_root"},
             f"hosts.{host_id}",
         )
         if "adapter" in host and (not isinstance(host["adapter"], str) or host["adapter"] not in _ADAPTERS):
             raise ValueError(f"hosts.{host_id}.adapter is unsupported")
-        for key in ("local_state_root", "instruction_root", "durable_root"):
+        for key in ("local_state_root", "instruction_root", "durable_root", "projects_root"):
             if key in host:
                 _absolute(host[key], f"hosts.{host_id}.{key}")
         if "package_version" in host and (
@@ -544,7 +544,7 @@ def _render(portfolio: dict[str, Any], *, comments: bool = False) -> bytes:
     for host_id in sorted(root.get("hosts", {})):
         host = root["hosts"][host_id]
         lines += ["", f"[hosts.{_quote(host_id)}]"]
-        for key in ("adapter", "local_state_root", "instruction_root", "durable_root", "package_version"):
+        for key in ("adapter", "local_state_root", "instruction_root", "durable_root", "package_version", "projects_root"):
             if key in host:
                 lines.append(f"{key} = {_quote(host[key])}")
     for project_id in sorted(root.get("projects", {})):
@@ -661,6 +661,7 @@ def scaffold_portfolio(
     local_state_root: str | None = None,
     instruction_root: str | None = None,
     durable_root: str | None = None,
+    projects_root: str | None = None,
 ) -> dict[str, Any]:
     """Create a commented portfolio containing only caller-supplied facts."""
     config = _config_path(path)
@@ -676,6 +677,7 @@ def scaffold_portfolio(
         ("local_state_root", local_state_root),
         ("instruction_root", instruction_root),
         ("durable_root", durable_root),
+        ("projects_root", projects_root),
     ):
         if value is not None:
             host_config[field] = _absolute(value, field)
