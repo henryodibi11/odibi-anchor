@@ -2,6 +2,15 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.30] - 2026-12-24
+
+- Reconnects preserve preflight across candidate submission and keep measured checks when a gate refuses closure. A path-only guard can refresh after unregistered edits; it never registers those edits.
+- Ordinary memory feedback is optional. `learning close` accepts explicit `memory_feedback`; unanswered selections and evaluations remain unknown.
+- Readiness uses linked plans, specs and work items. Review distinguishes current measurements from stale results and unmatched prose.
+- `learning close` with `run_checks=True` also supports `change` producers on clean Git commits with accepted command or pytest criteria. Review and delivery policies still apply.
+
+Core feature development is frozen. Reopen for correctness or security defects, lost or misleading evidence, recurring friction that materially slows work, or demonstrated gaps a host cannot reasonably handle.
+
 ## [0.4.29] - 2026-12-23
 
 - Five task presets return evidence contracts. Quick changes record a local plan and run declared checks on explicit request. Project review rules still apply.

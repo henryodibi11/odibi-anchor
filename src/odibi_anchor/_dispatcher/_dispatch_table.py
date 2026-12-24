@@ -986,7 +986,7 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'Low-risk direct artifacts without material assurance escalation stay lightweight_unphased; '
         'data-only unsupported collectors stay visibly unphased. Neither is delivery_verified.',
         '`memory_limit`: optional integer from 1 through 20 controlling how many ranked memories '
-        'are selected at task acceptance (default 5). Every selection requires disposition.',
+        'are selected at task acceptance (default 5). Feedback on ordinary selections is optional.',
         '`mode`: one of `analysis`, `data`, `debugging`, `decision`, `documentation`, `etl`, '
         '`greenfield`, `handoff`, `implementation`, `migration`, `pipeline`, `planning`, '
         '`reconciliation`, `refresh`, `retrospective`, `review`, `spec_creation`, or `testing`. '
@@ -1009,8 +1009,15 @@ _ACTION_DETAILS: dict[str, list[str]] = {
     "learning": [
         '`close`: run the required gate, then assess. Supply outcome="nothing_reusable_learned" '
         'or lesson=plain prose or a capture object (session and task evidence linked automatically). '
-        'Pass not_consulted=True only if every pending memory was unused and not consulted. '
-        'Applied memories still require evidence-backed evaluation. Steps commit separately; inspect '
+        'For quick_change or change on a clean Git commit, run_checks=True explicitly runs the accepted '
+        'plan’s command and pytest criteria, preflight and self-review. Separate review rules still apply. '
+        'Optional `memory_feedback` runs ordered memory commands after the gate, before capture: '
+        '`[{"command":"disposition", "memory_id":"...", "disposition":"applied", '
+        '"reason":{"basis":"guided verification"}, "action":"checked scope"}, '
+        '{"command":"evaluate", "memory_id":"...", "outcome":"helpful", '
+        '"evidence":{"test":"scope check passed"}}]`. '
+        'Pass not_consulted=True only if every remaining pending memory was unused and not consulted. '
+        'Steps commit separately; inspect '
         'task_closure on refusal. This closes a task, not workflow delivery.',
         'Capture refusals collect independent payload and evidence-item defects in `context.problems` '
         'before any write, preserving the first message, error type and existing recovery schema. '
@@ -1040,8 +1047,9 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         '`outcome="nothing_reusable_learned"` without them; optional `notes`, `actor_kind` '
         '(`agent` or `human`), `actor_ref`, and `retry_latest=True`. The result explains each '
         'semantic projection decision and supplies the next managed operation.',
-        '`assess` prerequisite: every memory selected at task acceptance must already be disposed, '
-        'or assess blocks and names the pending ids. Dispose them with '
+        '`assess` and `close`: ordinary memory dispositions and evaluations are optional. '
+        'Missing feedback stays unknown, never inferred as not_consulted. Mandatory guidance '
+        'and safety checks still apply. To record feedback separately, use '
         '`anchor("memory", "disposition", memory_id="...", disposition="applied|irrelevant|'
         'not_consulted|suspect|superseded", reason={...})`, where `reason` is an object, not a string. When all '
         'pending selections are irrelevant, use a single call with `all_pending=True` rather than '

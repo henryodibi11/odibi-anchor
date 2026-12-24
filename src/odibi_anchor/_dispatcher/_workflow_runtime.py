@@ -428,21 +428,6 @@ def refuse_learning_before_candidate(path, *, session_state, command):
     )
 
 
-def workflow_plan_risk(path, *, session_state, workflow_id, trust_domain):
-    """Read the plan risk for a producer task that states none; None if unreadable.
-
-    An unreadable workflow is left to binding, which reports the exact refusal.
-    """
-    import copy
-
-    candidate = copy.copy(session_state)
-    candidate.trust_domain = trust_domain
-    try:
-        return read_workflow(path, owner=workflow_owner(candidate), workflow_id=workflow_id)["plan"]["risk"]
-    except (WorkflowError, ValueError):
-        return None
-
-
 def bind_task_workflow(path, *, session_state, workflow_id, task_call=None):
     """Prepare binding before immutable task persistence; never alter an old record.
 

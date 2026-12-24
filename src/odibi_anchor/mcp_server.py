@@ -1075,6 +1075,7 @@ def anchor_learning(
     review: dict[str, Any] | _Unset = None,
     lesson: str | _Unset = None,
     not_consulted: bool | _Unset = None,
+    memory_feedback: list[dict[str, Any]] | _Unset = None,
     observation_type: Literal[
         "blocker", "evidence_gap", "friction", "near_miss", "reusable_practice",
     ] | _Unset = None,
@@ -1102,7 +1103,10 @@ def anchor_learning(
     Args:
         command: capture, assess, or close (gate if required, optionally capture and assess).
         lesson: close only: reusable practice in plain prose, linked to current session and task.
-        not_consulted: close only: true confirms every pending selection was not consulted.
+        run_checks: close only: run accepted command or pytest checks for a committed quick_change or change.
+        memory_feedback: close only: optional ordered anchor_memory arguments, each with command
+            disposition or evaluate. Unanswered feedback stays unknown.
+        not_consulted: close only: true confirms every remaining pending selection was not consulted.
         observation_type: capture only (required).
         summary: capture only (required): plain prose, at most 1000 characters.
         signal_key: capture only (required): stable lowercase key [a-z0-9._:-].

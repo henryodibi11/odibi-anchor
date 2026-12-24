@@ -38,7 +38,7 @@ def review_context(
     Combines:
     1. Diffstat summary (files, adds, deletes, net)
     2. Untested change detection (.py files with no test run)
-    3. Acceptance criteria verification (keyword match in diff)
+    3. Acceptance criteria measurements, or diff hints without a bound workflow
     4. Risk flags (large files, many changes)
 
     Args:
@@ -103,43 +103,45 @@ def review_context(
 
     # ── Acceptance criteria check ──
     criteria_results: list[dict] = []
+    if workflow_criteria and not acceptance_criteria:
+        acceptance_criteria = [item["id"] for item in workflow_criteria if isinstance(item, dict) and item.get("id")]
     if acceptance_criteria:
-        # Build a combined diff text for keyword matching
-        all_diff_text = ""
-        for path, file_diff in per_file.items():
-            diff_content = file_diff.get("diff", "")
-            all_diff_text += f" {path} {diff_content}"
-        all_diff_text_lower = all_diff_text.lower()
+        if workflow_criteria is None:
+            all_diff_text_lower = " ".join(
+                f"{path} {file_diff.get('diff', '')}" for path, file_diff in per_file.items()
+            ).lower()
 
         def _normalized(text: Any) -> str:
             return " ".join(str(text).lower().split())
 
         measured = [item for item in (workflow_criteria or []) if isinstance(item, dict)]
         for criterion in acceptance_criteria:
-            text = _normalized(criterion)
-            workflow_match = next((
+            text = _normalized(criterion).removeprefix("[spec] ")
+            matches = [
                 item for item in measured
-                if text and (text == _normalized(item.get("id", ""))
-                             or (_normalized(item.get("expected", ""))
-                                 and (text in _normalized(item.get("expected", ""))
-                                      or _normalized(item.get("expected", "")) in text)))
-            ), None)
-            if workflow_match is not None:
+                if text and text in {_normalized(item.get("id", "")), _normalized(item.get("expected", ""))}
+            ]
+            if len(matches) == 1:
+                workflow_match = matches[0]
                 status = str(workflow_match.get("status") or "pending")
-                criteria_results.append({"criterion": criterion, "matched": True,
+                criteria_results.append({"criterion": criterion, "matched": status == "satisfied",
                                          "workflow_criterion": workflow_match.get("id"),
                                          "workflow_status": status})
                 if status != "satisfied":
                     findings.append(
-                        f"WORKFLOW CRITERION: '{criterion}' is verified by workflow measurement "
+                        f"WORKFLOW CRITERION: '{criterion}' requires workflow measurement "
                         f"{workflow_match.get('id')!r} (status: {status})."
                     )
                 continue
-            # Heuristic: extract keywords from criterion (words > 3 chars)
+            if workflow_criteria is not None:
+                criteria_results.append({"criterion": criterion, "matched": False, "workflow_status": "unlinked"})
+                findings.append(f"UNLINKED CRITERION: '{criterion}' — no unique workflow criterion; review separately.")
+                continue
+            # Keyword overlap is a navigation hint only, never workflow evidence.
             keywords = [w.lower() for w in criterion.split() if len(w) > 3]
-            matched = any(kw in all_diff_text_lower for kw in keywords)
-            criteria_results.append({"criterion": criterion, "matched": matched})
-            if not matched:
+            hint = any(kw in all_diff_text_lower for kw in keywords)
+            criteria_results.append({"criterion": criterion, "matched": hint})
+            if not hint:
                 findings.append(f"UNVERIFIED CRITERION: '{criterion}' — no matching change found in diff.")
 
         matched_count = sum(1 for r in criteria_results if r["matched"])
@@ -147,7 +149,8 @@ def review_context(
         if matched_count < total_criteria:
             risks.append(
                 f"{total_criteria - matched_count}/{total_criteria} acceptance criteria "
-                f"not matched in changeset."
+                + ("without a satisfied workflow measurement." if workflow_criteria is not None
+                   else "not matched in changeset.")
             )
 
     # ── Risk flags ──
@@ -176,7 +179,10 @@ def review_context(
     )
 
     if not findings:
-        findings.append("All checks passed — changeset looks clean.")
+        if criteria_results and workflow_criteria is None:
+            findings.append("Diff keywords are hints only; verify acceptance criteria independently.")
+        else:
+            findings.append("No changeset issues detected.")
 
     ctx = build_base_context(
         kind="review_context",
@@ -235,8 +241,8 @@ def _render_review_report(ctx: dict) -> str:
     if criteria:
         lines.append("\n## Acceptance Criteria\n")
         for c in criteria:
-            icon = "✅" if c["matched"] else "❌"
-            lines.append(f"- {icon} {c['criterion']}")
+            status = c.get("workflow_status") or ("diff hint only" if c["matched"] else "unverified")
+            lines.append(f"- {c['criterion']} ({status})")
 
     lines.extend(render_bullet_section(ctx.get("findings", []), "Findings"))
     lines.extend(render_bullet_section(ctx.get("risks", []), "Risks"))

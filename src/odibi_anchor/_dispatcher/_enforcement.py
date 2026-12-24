@@ -423,11 +423,8 @@ def should_block_known_bad(
     if not target or not target.endswith(".py"):
         return False, ""
 
-    known_bad_ran = any(
-        t["action"] == "known_bad" and t["error"] is None
-        for t in timings
-    )
-    if not known_bad_ran:
+    latest = next((t for t in reversed(timings) if t["action"] == "known_bad"), None)
+    if not latest or latest["error"] is not None or not latest.get("passed", True):
         return True, (
             f'anchor("{action}") on .py files requires known-bad check first. '
             f'Run anchor("known_bad", changed_files=["{target}"])'

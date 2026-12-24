@@ -12,6 +12,35 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
 
+def _linked_plan(path, session_state, workflow_id, trust_domain):
+    """Read the current exact-owner plan, leaving admission errors to binding."""
+    if not (path and workflow_id and trust_domain and getattr(session_state, "active_project", None)):
+        return None
+    from copy import copy
+
+    from odibi_anchor._dispatcher._workflow_admission import workflow_owner
+    from odibi_anchor.codebase._workflow import WorkflowError, read_workflow
+
+    candidate = copy(session_state)
+    candidate.trust_domain = trust_domain.strip()
+    try:
+        state = read_workflow(path, owner=workflow_owner(candidate), workflow_id=workflow_id)
+    except (WorkflowError, ValueError):
+        return None
+    return state["plan"] if state["status"] == "active" else None
+
+
+def _append_linked(inputs, field, values):
+    """Keep caller order and the planner's single-string/single-mapping forms."""
+    original = inputs.get(field)
+    existing = [original] if isinstance(original, (str, dict)) else list(original or [])
+    for value in values:
+        if value and (not isinstance(value, str) or value.strip()) and value not in existing:
+            existing.append(value)
+    if existing:
+        inputs[field] = existing
+
+
 def inject_session_context(
     kwargs: dict[str, Any],
     frame: Any,
@@ -38,7 +67,7 @@ def inject_session_context(
         specs_dir: Path to the specs/ directory (for spec= resolution).
         problems_dir: Path to the managed problems/ directory.
         session_state: SessionState instance used only as task-staging input.
-        workflow_db: Workflow authority read for the plan risk a producer task inherits.
+        workflow_db: Workflow authority read for the linked plan and producer risk.
 
     Returns:
         New dict with session context injected (original kwargs unchanged).
@@ -128,16 +157,25 @@ def inject_session_context(
         raise TypeError("trust_domain must be a non-empty string or None")
     # A producer that states no risk inherits its workflow plan's: an inferred lower risk
     # would only be refused at binding as a downgrade. An explicit risk is kept as given.
-    if (workflow_id is not None and injected.get("risk") is None and workflow_db is not None
+    plan = _linked_plan(workflow_db, session_state, workflow_id, trust_domain)
+    if (plan and injected.get("risk") is None
             and not (profile.execution_mode == "read_only" and profile.work_type == "verify")):
         from dataclasses import replace
 
-        from odibi_anchor._dispatcher._workflow_runtime import workflow_plan_risk
-        inherited = workflow_plan_risk(workflow_db, session_state=session_state,
-                                       workflow_id=workflow_id, trust_domain=trust_domain)
+        inherited = plan["risk"]
         if inherited is not None and inherited != profile.risk and profile.risk != "high":
             profile = replace(profile, risk=inherited, normalization_notes=(
                 *profile.normalization_notes, f"inherited risk {inherited!r} from workflow {workflow_id}"))
+
+    if plan:
+        _append_linked(injected, "known_facts", [f"Linked workflow: {workflow_id}"])
+        if not injected.get("in_scope"):
+            _append_linked(injected, "in_scope", plan.get("scope", []))
+        _append_linked(injected, "out_of_scope", plan.get("exclusions", []))
+        for field in ("constraints", "risks", "stop_conditions"):
+            _append_linked(injected, field, plan.get(field, []))
+        _append_linked(injected, "acceptance_criteria", [c["expected"] for c in plan["criteria"]])
+        _append_linked(injected, "artifacts", [{"workflow_id": workflow_id}])
 
     from odibi_anchor._dispatcher._enforcement import classify_problem_rigor
     problem_rigor = classify_problem_rigor(
@@ -191,9 +229,13 @@ def inject_session_context(
         supplied_spec = injected.get("spec")
         if supplied_spec and work_item_record["specification"] != str(supplied_spec).strip():
             raise ValueError("work_item is linked to a different Specification")
-        work_item_facts = list(injected.get("known_facts") or [])
-        work_item_facts.append(f"Linked Work Item: {linked_work_item}")
-        injected["known_facts"] = work_item_facts
+        if not injected.get("in_scope"):
+            _append_linked(injected, "in_scope", [work_item_record["scope"]])
+        _append_linked(injected, "out_of_scope", [work_item_record["non_goals"]])
+        _append_linked(injected, "risks", [work_item_record["risks"]])
+        _append_linked(injected, "acceptance_criteria", work_item_record["acceptance_criteria"])
+        _append_linked(injected, "artifacts", [{"work_item_id": linked_work_item}])
+        _append_linked(injected, "known_facts", [f"Linked Work Item: {linked_work_item}"])
 
     # ── Spec handling (Phase 2) ──────────────────────────────────────────────
     spec_arg = injected.pop("spec", None)
@@ -208,12 +250,13 @@ def inject_session_context(
         spec_data = _resolve_and_parse_spec(pending_spec_name, specs_dir)
 
     if (spec_arg is not None and specs_dir is not None) or inherited_pending:
-
-        # Inject success_criteria → acceptance_criteria (append)
-        if spec_data.get("success_criteria"):
-            existing_criteria = list(injected.get("acceptance_criteria") or [])
-            spec_criteria = [f"[spec] {c}" for c in spec_data["success_criteria"]]
-            injected["acceptance_criteria"] = existing_criteria + spec_criteria
+        if not injected.get("in_scope") and isinstance(spec_data.get("files_touched"), list):
+            _append_linked(injected, "in_scope", [p for p in spec_data["files_touched"] if isinstance(p, str)])
+        _append_linked(injected, "artifacts", [{"spec": spec_data["name"]}])
+        if isinstance(spec_data.get("success_criteria"), list):
+            _append_linked(injected, "acceptance_criteria", [
+                f"[spec] {c}" for c in spec_data["success_criteria"] if isinstance(c, str) and c.strip()
+            ])
 
         # Inject spec metadata → known_facts
         auto_facts = list(injected.get("known_facts") or [])
@@ -400,22 +443,25 @@ def _resolve_and_parse_spec(spec_arg: str, specs_dir: str | Path) -> dict:
         FileNotFoundError: If spec file doesn't exist.
         ValueError: If spec status is not ready, in-progress, or executing.
     """
-    from odibi_anchor.codebase._spec_parser import find_spec, parse_spec
+    from odibi_anchor.codebase._spec_parser import parse_spec
 
-    specs_path = Path(specs_dir)
-
-    # Try direct path first
+    specs_path = Path(specs_dir).resolve()
     direct = specs_path / spec_arg
-    if direct.exists():
-        parsed = parse_spec(direct)
-    else:
-        # Try as name fragment
-        parsed = find_spec(specs_path, spec_arg.replace("_SPEC.md", "").replace("_SPEC", ""))
-        if parsed is None:
+    if not direct.is_file():
+        query = spec_arg.lower().replace(" ", "_").removesuffix(".md").removesuffix("_spec")
+        candidates = [p for p in specs_path.glob("*_SPEC.md") if query and query in p.stem.lower()]
+        exact = [p for p in candidates if p.stem.lower() == f"{query}_spec"]
+        if not candidates:
             raise FileNotFoundError(
                 f"Spec not found: '{spec_arg}' in {specs_path}. "
                 f"Use anchor('spec') to list available specs."
             )
+        if len(exact or candidates) != 1:
+            raise ValueError("Ambiguous spec fragment; supply the exact Specification filename")
+        direct = (exact or candidates)[0]
+    if direct.resolve().parent != specs_path:
+        raise ValueError("Linked spec must be inside the managed specs directory")
+    parsed = parse_spec(direct)
 
     # Validate status
     valid_statuses = {"ready", "in-progress", "executing"}

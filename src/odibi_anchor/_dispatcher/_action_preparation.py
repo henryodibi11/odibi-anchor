@@ -7,6 +7,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "1.0"
@@ -201,6 +202,22 @@ def _required_and_recommended(
     readiness_required: list[dict[str, str]] = []
 
     if operation == "task.create":
+        root = getattr(session_state, "artifact_root", None)
+        if root and (inputs.get("workflow_id") or inputs.get("work_item") or inputs.get("spec")
+                     or getattr(session_state, "pending_task_spec_name", None)):
+            from odibi_anchor._dispatcher._task_injection import inject_session_context
+            from odibi_anchor.codebase._memory_db import _resolve_default_db_path
+
+            # Preview the same links as submission, never copy their contents into
+            # the call: the runtime must read them again from current authority.
+            staged = inject_session_context(
+                dict(inputs), None, set(), False, task_text=str(inputs.get("task") or ""),
+                specs_dir=Path(root) / "specs", problems_dir=Path(root) / "problems",
+                session_state=session_state, workflow_db=_resolve_default_db_path(),
+            )
+            inputs = {**inputs, **staged}
+        elif isinstance(inputs.get("scope"), str) and inputs["scope"].strip():
+            inputs = {**inputs, "in_scope": [inputs["scope"], *_values(inputs, "in_scope")]}
         required_fields = {"task": "describes the intended work", "goal": "states the intended outcome"}
         recommended_fields = {
             "acceptance_criteria": "defines independently verifiable completion",

@@ -130,7 +130,7 @@ semantic memory is curated entries, and procedural memory is immutable skills/re
 Problems, Specs, decisions, and work items—not memory—grant authority. Always verify memory
 against current evidence.
 
-Every selection needs a truthful disposition before terminal closure. If bounded retrieval
+Ordinary feedback is optional. Missing feedback stays unknown after closure. If bounded retrieval
 is unavailable, retain that boundary and follow the existing fail-closed/degraded policy
 without widening scope or inventing evidence.
 
