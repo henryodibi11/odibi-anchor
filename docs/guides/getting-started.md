@@ -1,5 +1,9 @@
 # Getting started
 
+For a guided installation, choose [Windows](../setup/windows.md), [Linux or WSL](../setup/linux.md)
+or [personal Databricks](../setup/databricks.md). The [onboarding index](../getting-started.md)
+also covers client integrations, troubleshooting and a first task. This page is the detailed reference.
+
 Odibi Anchor separates installation, host configuration, project routing, and runtime
 bootstrap. Completing one step does not silently perform the others.
 
