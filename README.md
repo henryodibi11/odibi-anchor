@@ -4,19 +4,23 @@ Odibi Anchor is a provider-neutral reliability and evidence layer for engineerin
 
 Odibi Anchor requires Python 3.11 or newer and is licensed under Apache-2.0.
 
-New installation? Follow the [getting-started guide](docs/guides/getting-started.md) for
-package selection, launch-ready PortfolioV1 scaffolding, host setup, preparation, and recovery.
+**New local installation?** Follow the [0.4.31 fast path](docs/setup/local.md) for Windows, Linux or WSL.
+`anchor init` asks where to keep Anchor's own files and where to look for projects.
+`anchor discover` lists folders without registering them. Choose one with `anchor add-project example`
+(replace `example` with its name), then check `anchor list-projects`.
+
+See [Getting started](docs/getting-started.md) for the manual walkthroughs, Databricks and client setup.
 
 To find and inspect existing saved records without runtime admission, use `anchor artifacts`,
 `anchor readiness`, and `anchor artifact-schema`. See [artifact discovery, safe updates and readiness](docs/guides/artifact-reliability.md)
 for the public CLI/Python APIs, exact-content pagination, version preconditions and review subjects.
 
-## Install and run locally
+## Manual local setup (0.4.30)
 
 ```bash
 python -m venv .venv
 . .venv/bin/activate                 # Windows: .venv\Scripts\activate
-python -m pip install "odibi-anchor==0.4.6"
+python -m pip install "odibi-anchor==0.4.30"
 anchor help
 ```
 
@@ -45,7 +49,7 @@ For source development, clone the repository, create a virtual environment, and 
 Install the MCP extra and configure one long-lived stdio server:
 
 ```bash
-python -m pip install "odibi-anchor[mcp]==0.3.22"
+python -m pip install "odibi-anchor[mcp]==0.4.30"
 export ANCHOR_HOME=/absolute/writable/odibi-anchor-state
 export ANCHOR_PROJECT_ID=my-project
 export ANCHOR_PROJECT_ROOT=/absolute/path/to/my-project
@@ -73,7 +77,7 @@ The project must already be registered under `ANCHOR_HOME`. See [runtime rollout
 Install the pinned public release in a Databricks notebook:
 
 ```python
-%pip install --no-cache-dir "odibi-anchor[databricks]==0.4.6"
+%pip install --no-cache-dir "odibi-anchor[databricks]==0.4.30"
 dbutils.library.restartPython()
 ```
 

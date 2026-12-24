@@ -1,5 +1,7 @@
 # Integrate Odibi Anchor with an Amp project
 
+For a local CLI workspace, start with [Amp setup and verification](../integrations/amp.md).
+
 Keep the host repository thin: install a pinned release into its Amp-managed virtual
 environment, keep writable Odibi Anchor state outside the target checkout, expose only
 the gateway tools, and tell Amp when to use them.
@@ -7,11 +9,11 @@ the gateway tools, and tell Amp when to use them.
 ## 1. Install during setup
 
 In `.agents/setup`, create/reuse `.venv` and install an exact released version (replace
-`0.4.0` only as an intentional upgrade):
+`0.4.30` only as an intentional upgrade):
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install 'odibi-anchor[mcp]==0.4.0'
+.venv/bin/python -m pip install 'odibi-anchor[mcp]==0.4.30'
 ```
 
 When the release is not available from the configured package index, pin an immutable

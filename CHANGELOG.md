@@ -2,6 +2,11 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.31] - 2026-12-24
+
+- Set up a private home with `anchor init`, inspect directories with `discover`, and explicitly register projects with `add-project`. `list-projects` reads the configured targets. The same operations are available in `odibi_anchor.onboarding`.
+- New quick setups store an optional host `projects_root` in PortfolioV1. It supplies name lookup only. Existing portfolios require no migration. Use 0.4.31 or newer to read portfolios containing this field.
+
 ## [0.4.30] - 2026-12-24
 
 - Reconnects preserve preflight across candidate submission and keep measured checks when a gate refuses closure. A path-only guard can refresh after unregistered edits; it never registers those edits.

@@ -77,6 +77,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--project-id", dest="route_project", help="portfolio project ID (with --portfolio)")
     parser.add_argument("--format", choices=("json",), default="json", help="JSON transport output (core dict format)")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="set up a new private Anchor home; prompt for missing settings")
+    init.add_argument("--defaults", action="store_true", help="no prompts; use ~/Repos, amp and personal by default")
+    init.add_argument("--adapter", choices=("amp", "claude", "chatgpt"))
+    init.add_argument("--authority")
+    init.add_argument("--projects-root", help="existing directory for project lookup, not automatic registration")
+    init.add_argument("--durable-root", help="optional separate directory for durable snapshots")
+    init.add_argument("--project", help="also register one project by name or .")
+    add = commands.add_parser("add-project", help="register named directories or . and verify each route")
+    add.add_argument("names", nargs="+")
+    add.add_argument("--path", help="explicit target for a single project name")
+    discover = commands.add_parser("discover", help="list immediate project directories without registering them")
+    listing = commands.add_parser("list-projects", help="list configured quick setup targets")
+    for command in (init, add, discover, listing):
+        command.add_argument("--home", help="quick setup home (default: ~/.odibi-anchor)")
     exec_state_note = "execute once; separate processes do not share session state"
     execute = commands.add_parser(
         "exec", help=exec_state_note, description=exec_state_note,
@@ -616,6 +630,30 @@ def _run_shell(dispatcher: Any) -> int:
     return worst
 
 
+def _onboard(ns):
+    from pathlib import Path
+
+    from odibi_anchor import onboarding
+
+    if ns.root or ns.route_portfolio or ns.route_host or ns.route_project:
+        raise ValueError("Quick setup uses --home, not global portfolio route options")
+    if any(value == "" for value in vars(ns).values()):
+        raise ValueError("Quick setup options cannot be empty")
+    home = ns.home or Path.home() / ".odibi-anchor"
+    if ns.command == "init":
+        if ns.defaults:
+            return onboarding.initialize(home=home, projects_root=ns.projects_root or Path.home() / "Repos",
+                                         adapter=ns.adapter or "amp", authority=ns.authority or "personal",
+                                         durable_root=ns.durable_root, project=ns.project)
+        return onboarding.interactive_setup(home=ns.home, projects_root=ns.projects_root, adapter=ns.adapter,
+                                            authority=ns.authority, durable_root=ns.durable_root, project=ns.project)
+    if ns.command == "add-project":
+        return onboarding.register_projects(*ns.names, home=home, path=ns.path)
+    if ns.command == "discover":
+        return onboarding.discover(home=home)
+    return onboarding.list_projects(home=home)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return its stable process exit code."""
     _configure_utf8()
@@ -624,6 +662,13 @@ def main(argv: list[str] | None = None) -> int:
     except RequestError as exc:
         _emit({"ok": False, "error": {"type": "input", "message": error_information(exc)["message"]}})
         return EXIT_INPUT
+    if ns.command in {"init", "add-project", "discover", "list-projects"}:
+        try:
+            return _emit({"ok": True, "result": _onboard(ns)})
+        except EOFError:
+            return _emit({"ok": False, "error": {"type": "input", "message": "Use init --defaults without a terminal"}}, EXIT_INPUT)
+        except Exception as exc:
+            return _emit({"ok": False, "error": error_information(exc)}, EXIT_ACTION)
     if ns.command == "approvals":
         import sqlite3
 
