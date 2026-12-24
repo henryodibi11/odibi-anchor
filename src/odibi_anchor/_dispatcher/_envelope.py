@@ -694,7 +694,7 @@ def compact_task_result(result: Mapping[str, Any]) -> dict[str, Any]:
     workflow = result.get("workflow")
     authority = result.get("source_authority")
     compact: dict[str, Any] = {
-        key: result[key] for key in ("kind", "version", "status", "mode", "task_window_id")
+        key: result[key] for key in ("kind", "version", "status", "mode", "task_window_id", "preset_contract")
         if key in result
     }
     if "subject" in result:

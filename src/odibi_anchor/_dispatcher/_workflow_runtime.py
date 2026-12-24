@@ -27,13 +27,13 @@ from odibi_anchor.codebase._workflow import (
 DEFAULT_APPROVAL_TIMEOUT_MINUTES = 30
 MAX_APPROVAL_TIMEOUT_MINUTES = 240
 OWNER_APPROVAL_COMMANDS = frozenset({"request_delivery_approval", "revoke_delivery"})
-READ_COMMANDS = frozenset({"status", "list", "check_plan", "check_claim", "prepare_delivery", "prepare_revocation"})
+READ_COMMANDS = frozenset({"status", "list", "trail", "check_plan", "check_claim", "prepare_delivery", "prepare_revocation"})
 WRITE_COMMANDS = frozenset({"create", "accept_plan", "implemented", "review", "qualify", "check_artifact",
                             "request_delivery_approval", "revoke_delivery", "verify_delivery", "block", "resume", "cancel", "replan"})
 
 
 def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None, _hosted=False,
-                    request_id=None, expected_generation=None, plan=None, review=None,
+                    request_id=None, expected_generation=None, plan=None, review=None, task_window_id=None,
                     reason=None, blocker_kind=None, resolution=None, criterion_id=None,
                     timeout_minutes=None, provider=None, in_session_approval=None,
                     wait_seconds=None, artifact_adoption_sha256=None, offset=None, limit=None,
@@ -119,7 +119,14 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
             public_request[name] = owner_options[name]
     approval_timeout = timeout_minutes or DEFAULT_APPROVAL_TIMEOUT_MINUTES
     replayed = False
-    if command == "list":
+    if task_window_id is not None and command != "trail":
+        raise ValueError("task_window_id applies only to trail")
+    if command == "trail":
+        from odibi_anchor._dispatcher._evidence_trail import evidence_trail
+        if any(v is not None for v in (plan, request_id, expected_generation, reason, blocker_kind, resolution, criterion_id)):
+            raise ValueError("trail takes only workflow_id or task_window_id")
+        packet = evidence_trail(path, session_state=session_state, workflow_id=workflow_id, task_window_id=task_window_id)
+    elif command == "list":
         if any(value is not None for value in (
             workflow_id, request_id, expected_generation, plan, review, reason,
             blocker_kind, resolution, criterion_id,

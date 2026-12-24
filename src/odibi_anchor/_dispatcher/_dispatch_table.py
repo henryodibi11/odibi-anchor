@@ -37,10 +37,10 @@ _ACTION_SIGNATURES: dict[str, str] = {
     "semantic":     'anchor("semantic", target="file.py", action="...", content="...")',
     "import_resolve": 'anchor("import_resolve", symbol="MyClass")',
     "known_bad":    'anchor("known_bad", changed_files=[...])',
-    "task":         'anchor("task", "description", goal="...", mode="...", problem="PRB-...", spec="...", work_item="WI-YYYY-NNNN")',
+    "task":         'anchor("task", "description", goal="...", preset="investigate", problem="PRB-...", spec="...", work_item="WI-YYYY-NNNN")',
     "task_rebind":  'anchor("task_rebind", task_window_id="ltw_...")  # exact ID resolves interrupted-task ambiguity',
     "task_adoption": 'anchor("task_adoption", "inspect|request|withdraw", ...)  # authenticated takeover of dirty work only',
-    "workflow":     'anchor("workflow", "status|list|check_plan|create|accept_plan|implemented|review|qualify|check_artifact|prepare_delivery|request_delivery_approval|prepare_revocation|revoke_delivery|verify_delivery|block|resume|cancel|replan", ...)  # discover saved IDs with list; bind a fresh task for transitions; no destination mutation',
+    "workflow":     'anchor("workflow", "status|list|trail|check_plan|check_claim|create|accept_plan|implemented|review|qualify|check_artifact|prepare_delivery|request_delivery_approval|prepare_revocation|revoke_delivery|verify_delivery|block|resume|cancel|replan", ...)  # trail by workflow_id or task_window_id; no destination mutation',
     "gate":         'anchor("gate")  # no args — gate derives ALL evidence from session state',
     "preflight":    'anchor("preflight")  # auto-detects changed_files from session',
     "test":         'anchor("test")  # runs tests for changed files',
@@ -789,6 +789,8 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'fresh continuation/replanning, not ledger clearing or retroactive qualification.',
     ],
     "workflow": [
+        '`trail`: supply workflow_id or task_window_id for linked task, problem, specification, '
+        'artifact, measurement, review, learning and delivery references. Saved evidence only.',
         '`list`: read-only discovery of saved workflows for the exact runtime project, roots and '
         'trust domain, including workflows whose producer has closed. Use offset (default 0) and '
         'limit (1-200, default 100); follow next_offset until null. Each returned summary verifies '
@@ -966,6 +968,10 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         'and command criteria; an unknown name is refused before anything runs.',
     ],
     "task": [
+        'Choose preset="investigate", "quick_change", "change", "data_change" or "problem_solving". '
+        'See anchor("help", "preset"). For quick_change give files and checks (workflow criteria), '
+        'then commit locally and use learning close with run_checks=True. Inspect preset_contract and '
+        'workflow review_minimum; workflow trail takes workflow_id or task_window_id.',
         'Refusals retain their original first message and error type and add `context.problems`: '
         'independent field/prerequisite failures with a problem and fix. `context.prerequisite_order` '
         'names missing startup steps in order. Preparation supplies shared field/readiness rules; '

@@ -282,6 +282,7 @@ def _memory_diagnostics(path: str, *, project: str | None = None, **payload: Any
     connection = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     try:
+        connection.execute("BEGIN")  # Keep lifecycle numerators and denominators on one snapshot.
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         required = {"memories", "memory_selections", "memory_applications", "memory_evaluations", "memory_projections"}
         if not required.issubset(tables):
@@ -299,46 +300,48 @@ def _memory_diagnostics(path: str, *, project: str | None = None, **payload: Any
             raise RuntimeError("memory lifecycle schema version/checksum mismatch")
         _verify_objects(connection, version=SCHEMA_VERSION)
         scope = " WHERE m.project IN (?, 'all')" if project else ""
-        scoped_and = " AND m.project IN (?, 'all')" if project else ""
+        id_scope = " AND m.project IN (?1, 'all')" if project else ""
         params = (project,) if project else ()
+        # Global content is shared, but its usage belongs to the selecting project.
+        # Older local selections can fall back to the memory owner; global ones cannot.
+        selection_scope = (
+            " WHERE m.project IN (?1, 'all') AND COALESCE(json_extract(s.query_json, '$.project'),"
+            " NULLIF(m.project, 'all')) = ?1" if project else ""
+        )
+        cohort_sql = (
+            "WITH selected AS (SELECT s.selection_id,s.memory_id,s.task_window_id "
+            "FROM memory_selections s JOIN memories m ON m.id=s.memory_id"
+            f"{selection_scope}) "
+        )
         counts = {
             "memories": connection.execute(f"SELECT count(*) FROM memories m{scope}", params).fetchone()[0],
-            "selections": connection.execute(
-                f"SELECT count(*) FROM memory_selections s JOIN memories m ON m.id=s.memory_id{scope}", params,
-            ).fetchone()[0],
+            "selections": connection.execute(cohort_sql + "SELECT count(*) FROM selected", params).fetchone()[0],
             "applications": connection.execute(
-                "SELECT count(*) FROM memory_applications a JOIN memory_selections s ON s.selection_id=a.selection_id "
-                f"JOIN memories m ON m.id=s.memory_id{scope}", params,
-            ).fetchone()[0],
-            "evaluations": connection.execute(
-                "SELECT count(*) FROM memory_evaluations e JOIN memory_applications a ON a.application_id=e.application_id "
-                "JOIN memory_selections s ON s.selection_id=a.selection_id JOIN memories m ON m.id=s.memory_id"
-                f"{scope}", params,
+                cohort_sql + "SELECT count(*) FROM memory_applications JOIN selected USING(selection_id)", params,
             ).fetchone()[0],
             "projections": connection.execute(
                 f"SELECT count(*) FROM memory_projections p JOIN memories m ON m.id=p.memory_id{scope}", params,
             ).fetchone()[0],
             "never_selected": connection.execute(
-                f"SELECT count(*) FROM memories m LEFT JOIN memory_selections s ON s.memory_id=m.id WHERE s.selection_id IS NULL{scoped_and}",
+                cohort_sql + "SELECT count(*) FROM memories m LEFT JOIN selected s ON s.memory_id=m.id "
+                f"WHERE s.selection_id IS NULL{id_scope}",
                 params,
             ).fetchone()[0],
             "selected_never_applied": connection.execute(
-                "SELECT count(*) FROM memory_selections s JOIN memories m ON m.id=s.memory_id "
-                f"WHERE NOT EXISTS (SELECT 1 FROM memory_applications a WHERE a.selection_id=s.selection_id){scoped_and}",
+                cohort_sql + "SELECT count(*) FROM selected s "
+                "WHERE NOT EXISTS (SELECT 1 FROM memory_applications a WHERE a.selection_id=s.selection_id)",
                 params,
             ).fetchone()[0],
         }
-        dispositions: dict[str, int] = {}
-        if "memory_dispositions" in tables:
-            dispositions = dict(connection.execute(
-                "SELECT d.disposition,count(*) FROM memory_dispositions d JOIN memory_selections s ON s.selection_id=d.selection_id "
-                f"JOIN memories m ON m.id=s.memory_id{scope} GROUP BY d.disposition", params,
-            ).fetchall())
+        dispositions = dict(connection.execute(
+            cohort_sql + "SELECT disposition,count(*) FROM memory_dispositions JOIN selected USING(selection_id) "
+            "GROUP BY disposition", params,
+        ))
         outcomes = dict(connection.execute(
-            "SELECT e.outcome,count(*) FROM memory_evaluations e JOIN memory_applications a ON a.application_id=e.application_id "
-            "JOIN memory_selections s ON s.selection_id=a.selection_id JOIN memories m ON m.id=s.memory_id"
-            f"{scope} GROUP BY e.outcome", params,
-        ).fetchall())
+            cohort_sql + "SELECT outcome,count(*) FROM memory_evaluations JOIN memory_applications USING(application_id) "
+            "JOIN selected USING(selection_id) GROUP BY outcome", params,
+        ))
+        counts["evaluations"] = sum(outcomes.values())
         lifecycle = dict(connection.execute(
             f"SELECT m.status,count(*) FROM memories m{scope} GROUP BY m.status", params,
         ).fetchall())
@@ -393,30 +396,37 @@ def _memory_diagnostics(path: str, *, project: str | None = None, **payload: Any
             return {"numerator": numerator, "denominator": denominator,
                     "rate": numerator / denominator if denominator else None}
         disposed = sum(dispositions.values())
-        applied_selections = connection.execute(
-            "SELECT count(DISTINCT s.selection_id) FROM memory_selections s "
-            "JOIN memory_applications a ON a.selection_id=s.selection_id "
-            f"JOIN memories m ON m.id=s.memory_id{scope}", params,
-        ).fetchone()[0]
+        counts["pending"] = counts["selections"] - disposed
+        counts["not_consulted"] = dispositions.get("not_consulted", 0)
+        counts["explicitly_considered"] = disposed - counts["not_consulted"]
+        counts["applied_selections"] = counts["selections"] - counts["selected_never_applied"]
         applied_dispositions_with_application = connection.execute(
-            "SELECT count(DISTINCT d.selection_id) FROM memory_dispositions d "
-            "JOIN memory_applications a ON a.selection_id=d.selection_id "
-            "JOIN memory_selections s ON s.selection_id=d.selection_id "
-            f"JOIN memories m ON m.id=s.memory_id WHERE d.disposition='applied'{scoped_and}",
+            cohort_sql + "SELECT count(DISTINCT selection_id) FROM memory_dispositions "
+            "JOIN memory_applications USING(selection_id) JOIN selected USING(selection_id) WHERE disposition='applied'",
             params,
-        ).fetchone()[0] if "memory_dispositions" in tables else 0
-        id_scope = " AND m.project IN (?, 'all')" if project else ""
+        ).fetchone()[0]
         bounded_ids = {
             "never_selected": [row[0] for row in connection.execute(
-                "SELECT m.id FROM memories m WHERE NOT EXISTS "
-                f"(SELECT 1 FROM memory_selections s WHERE s.memory_id=m.id){id_scope} ORDER BY m.id LIMIT 50",
+                cohort_sql + "SELECT m.id FROM memories m WHERE NOT EXISTS "
+                f"(SELECT 1 FROM selected s WHERE s.memory_id=m.id){id_scope} ORDER BY m.id LIMIT 50",
                 params,
             )],
             "selected_never_applied": [row[0] for row in connection.execute(
-                "SELECT s.selection_id FROM memory_selections s JOIN memories m ON m.id=s.memory_id "
+                cohort_sql + "SELECT s.selection_id FROM selected s "
                 "WHERE NOT EXISTS (SELECT 1 FROM memory_applications a "
-                f"WHERE a.selection_id=s.selection_id){id_scope} ORDER BY s.selection_id LIMIT 50",
+                "WHERE a.selection_id=s.selection_id) ORDER BY s.selection_id LIMIT 50",
                 params,
+            )],
+            "repeatedly_ignored": [row[0] for row in connection.execute(
+                cohort_sql + "SELECT s.memory_id FROM selected s JOIN memory_dispositions USING(selection_id) "
+                "WHERE disposition='not_consulted' GROUP BY s.memory_id HAVING count(DISTINCT s.task_window_id)>=2 "
+                "ORDER BY count(DISTINCT s.task_window_id) DESC,s.memory_id LIMIT 50", params,
+            )],
+            "repeatedly_useful": [row[0] for row in connection.execute(
+                cohort_sql + "SELECT s.memory_id FROM selected s JOIN memory_applications USING(selection_id) "
+                "JOIN memory_evaluations USING(application_id) WHERE outcome='helpful' "
+                "GROUP BY s.memory_id HAVING count(DISTINCT s.task_window_id)>=2 "
+                "ORDER BY count(DISTINCT s.task_window_id) DESC,s.memory_id LIMIT 50", params,
             )],
             "quarantined": [row[0] for row in connection.execute(
                 f"SELECT m.id FROM memories m WHERE m.status='quarantined'{id_scope} ORDER BY m.id LIMIT 50", params,
@@ -506,7 +516,10 @@ def _memory_diagnostics(path: str, *, project: str | None = None, **payload: Any
             "promotion_verifier": verifier,
             "rates": {
                 "retrieval_to_disposition": rate(disposed, counts["selections"]),
-                "selection_to_application": rate(applied_selections, counts["selections"]),
+                "selection_to_consideration": rate(counts["explicitly_considered"], counts["selections"]),
+                "selection_to_not_consulted": rate(counts["not_consulted"], counts["selections"]),
+                "selection_to_application": rate(counts["applied_selections"], counts["selections"]),
+                "evaluation_to_helpful": rate(outcomes.get("helpful", 0), counts["evaluations"]),
                 "disposition_to_application": rate(
                     applied_dispositions_with_application, dispositions.get("applied", 0),
                 ),

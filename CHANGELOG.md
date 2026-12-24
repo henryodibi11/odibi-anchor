@@ -2,6 +2,11 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.29] - 2026-12-23
+
+- Five task presets return evidence contracts. Quick changes record a local plan and run declared checks on explicit request. Project review rules still apply.
+- `workflow trail` links existing evidence by workflow or task. Memory diagnostics distinguish pending, unconsulted, considered and applied selections and report feedback coverage.
+
 ## [0.4.28] - 2026-12-23
 
 - High-risk workflows require current owner plan approval. Lower-risk plans no longer wait for owner approval. Expanding an accepted file scope raises risk to high. Outward delivery still requires separate authorization.

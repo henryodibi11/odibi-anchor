@@ -345,6 +345,7 @@ def build_accepted_task_record(
         },
         "task": {
             "mode": session_state.active_task_mode,
+            "preset": task_stage.get("preset"),
             "goal": session_state.task_goal,
             "tags": list(session_state.task_tags),
             "profile": profile.to_dict(),

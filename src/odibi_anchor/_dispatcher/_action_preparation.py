@@ -388,10 +388,14 @@ def prepare_action(
     values = dict(inputs)
     canonical, variant = _operation(operation)
     validate_prepared_inputs(canonical, values)
+    requirements_input = values
+    if canonical == "task.create" and "preset" in values:
+        from odibi_anchor.planning.presets import task_options
+        requirements_input = task_options(values)
     authority = _authority(session_state, route_binding)
     validate_verified_claims(verified_claims, authority)
     required, recommended, not_applicable = _required_and_recommended(
-        canonical, values, variant=variant, session_state=session_state,
+        canonical, requirements_input, variant=variant, session_state=session_state,
     )
     prefills = list(authority.values())
     if canonical == "handoff.prepare" and not _nonempty(values, "summary"):
@@ -587,6 +591,7 @@ def _prepared_input_failures(operation: str, inputs: Mapping[str, Any]) -> list[
             "task", "continuation", "repository_scope", "accept_unknown_git_state",
             "baseline_qualification", "memory_limit", "adoption_approval_id", "trust_domain",
             "problem", "create_problem", "work_item", "spec", "workflow_id", "scope",
+            "preset", "files", "checks",
         }
         unknown = set(inputs) - planner_fields - dispatcher_fields
         if unknown:

@@ -837,9 +837,10 @@ def init(
 
             if len(learning_args) != 1:
                 raise ValueError("learning close accepts keyword arguments only after 'close'")
-            if not _SESSION_STATE.learning_obligation_id:
+            if not _SESSION_STATE.learning_obligation_id and learning_kwargs.get("run_checks") is not True:
                 refuse_learning_before_candidate(_DEFAULT_DB_PATH, session_state=_SESSION_STATE, command=command)
-            return close_task(anchor, _SESSION_STATE, _SESSION_TIMINGS, _SESSION_FILES_CHANGED, **learning_kwargs)
+            return close_task(anchor, _SESSION_STATE, _SESSION_TIMINGS, _SESSION_FILES_CHANGED,
+                              _DEFAULT_DB_PATH, **learning_kwargs)
         if command == "safe_stop":
             from odibi_anchor._dispatcher._safe_stop import safe_stop_task
             from odibi_anchor._dispatcher._workflow_runtime import producer_before_candidate
@@ -1421,6 +1422,9 @@ def init(
     def _help_action_impl(args, kwargs):
         from odibi_anchor._dispatcher._dispatch_table import build_help_text
         target = args[0] if args else None
+        if target == "preset":
+            from odibi_anchor.planning.presets import PRESETS, describe
+            return describe(args[1]) if len(args) > 1 else {"presets": [describe(k) for k in PRESETS]}
         if target == "mode":
             from odibi_anchor.planning._task_profile import _LEGACY_DEFAULTS
             from odibi_anchor.planning.mode_contracts import contract_for
@@ -1824,6 +1828,9 @@ def init(
 
     def _anchor_core(_action, *args, **kwargs):
         action = _action
+        if action == "task" and "preset" in kwargs:
+            from odibi_anchor.planning.presets import task_options
+            kwargs = task_options(kwargs)
         frame = _SESSION_FRAME_holder[0]
         current_source_fingerprint = _source_fingerprint(_RUNTIME_PATHS.resource_root)
         current_source_revision = (
@@ -2300,8 +2307,13 @@ def init(
                     prepared_adoption = (_TASK_STAGE_holder[0] or {}).get("prepared_adoption")
                     if prepared_adoption is not None:
                         prior_window = prepared_adoption["prior_task_window_id"]
-                    _SESSION_STATE.workflow_binding = staged_workflow_binding
                     _SESSION_STATE.trust_domain = (_TASK_STAGE_holder[0] or {}).get("trust_domain")
+                    if staged.get("inline_plan"):
+                        from odibi_anchor._dispatcher._workflow_runtime import bind_task_workflow
+                        staged_workflow_binding = bind_task_workflow(
+                            _DEFAULT_DB_PATH, session_state=_SESSION_STATE, workflow_id=staged["workflow_id"],
+                        )
+                    _SESSION_STATE.workflow_binding = staged_workflow_binding
                     from odibi_anchor._dispatcher._workflow_admission import workflow_packet
 
                     task_workflow_packet = workflow_packet(_DEFAULT_DB_PATH, session_state=_SESSION_STATE)
@@ -2320,6 +2332,12 @@ def init(
                     _accepted_profile = _SESSION_STATE.active_task_profile
                     if _accepted_profile is not None:
                         _final["mode_contract"] = contract_for(None, profile=_accepted_profile)
+                    if staged.get("preset"):
+                        from odibi_anchor.planning.presets import describe
+                        _final["preset_contract"] = describe(staged["preset"])
+                        if task_workflow_packet.get("state"):
+                            from odibi_anchor._dispatcher._workflow_evidence import review_minimum
+                            _final["preset_contract"]["review_minimum"] = review_minimum(task_workflow_packet["state"]["plan"])
                     _save_session_state({
                         "stage": "planned",
                         "files_changed": sorted(_SESSION_FILES_CHANGED),
@@ -2335,6 +2353,9 @@ def init(
                     vars(_SESSION_STATE).clear()
                     vars(_SESSION_STATE).update(_prior_task_state)
                 raise
+            if action == "task" and _err is None and staged.get("inline_plan"):
+                from odibi_anchor.planning.presets import start_inline
+                start_inline(anchor, _final)
             if action == "skill_loaded" and _err is None and isinstance(_final, dict):
                 _SESSION_STATE.skills_loaded.add(str(_final["registered"]))
                 _final["skills_loaded"] = sorted(_SESSION_STATE.skills_loaded)

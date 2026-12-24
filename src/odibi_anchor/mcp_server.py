@@ -940,12 +940,13 @@ def _forward(action: str, arg0: str, fields: dict[str, Any]) -> str:
 @mcp.tool()
 def anchor_workflow(
     command: Literal[
-        "status", "list", "check_plan", "check_claim", "create", "accept_plan", "implemented", "review", "qualify",
+        "status", "list", "trail", "check_plan", "check_claim", "create", "accept_plan", "implemented", "review", "qualify",
         "check_artifact", "prepare_delivery", "request_delivery_approval",
         "prepare_revocation", "revoke_delivery", "verify_delivery", "block", "resume",
         "cancel", "replan",
     ],
     workflow_id: str | _Unset = None,
+    task_window_id: str | _Unset = None,
     request_id: str | _Unset = None,
     expected_generation: int | _Unset = None,
     plan: WorkflowPlan | _Unset = None,
@@ -1005,6 +1006,9 @@ def anchor_workflow(
 @mcp.tool()
 def anchor_task(
     task: str,
+    preset: Literal["investigate", "quick_change", "change", "data_change", "problem_solving"] | _Unset = None,
+    files: list[str] | _Unset = None,
+    checks: list[dict[str, Any]] | _Unset = None,
     goal: str | _Unset = None,
     mode: TaskMode | _Unset = None,
     work_type: Literal[
@@ -1067,6 +1071,8 @@ def anchor_task(
 @mcp.tool()
 def anchor_learning(
     command: Literal["capture", "assess", "close"],
+    run_checks: bool | _Unset = None,
+    review: dict[str, Any] | _Unset = None,
     lesson: str | _Unset = None,
     not_consulted: bool | _Unset = None,
     observation_type: Literal[
