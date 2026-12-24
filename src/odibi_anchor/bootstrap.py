@@ -1227,8 +1227,10 @@ def init(
                                             workflow_id=state["workflow_id"])
                 if current == state["candidate"]:
                     subject = digest(current)
-            except WorkflowError:
-                pass  # Retained results cannot attest to unavailable current bytes.
+            except (RuntimeError, OSError):
+                # A prior producer's acknowledgements may no longer describe this
+                # checkout. Show stale evidence; only implemented can recapture it.
+                subject = None
 
         projected = []
         environments = {}
