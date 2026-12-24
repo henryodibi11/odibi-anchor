@@ -275,11 +275,11 @@ def test_routine_memory_review_is_bounded_advisory_and_pre_edit():
         "no memories were selected",
         "Do not scan the full store",
         "candidate as authority or verification",
-        "Dispose every selection",
+        "Ordinary memory feedback is optional",
         "evidence-backed evaluation",
         "follow the fail-closed/degraded policy without inventing evidence",
-        "blocks learning closure until every selection has a disposition",
-        "every application is evaluated",
+        "Missing feedback stays unknown",
+        "Mandatory guidance still applies",
     ):
         assert phrase in normalized
 

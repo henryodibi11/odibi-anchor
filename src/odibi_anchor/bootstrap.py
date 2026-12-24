@@ -680,9 +680,21 @@ def init(
         from odibi_anchor.codebase._workflow import WorkflowError
 
         def _ran(action):
-            return any(t["action"] == action and t.get("error") is None for t in _SESSION_TIMINGS)
+            latest = next((t for t in reversed(_SESSION_TIMINGS) if t["action"] == action), None)
+            return latest and latest.get("error") is None and latest.get("passed", True)
 
         required = []
+        continuity = result["continuity"]
+        refresh = continuity.pop("refresh_known_bad", None)
+        if refresh and _ran("status"):
+            # Unregistered edits are not trusted. Repeat only the read-only,
+            # path-only guard and expose its findings on this rebind.
+            checked = anchor("known_bad", changed_files=refresh, output_format="dict")
+            result["known_bad"] = checked
+            if checked.get("metrics", {}).get("status") == "ok":
+                continuity["refreshed"] = {"known_bad": refresh}
+                continuity["not_restored"] = [item for item in continuity["not_restored"]
+                                               if item["kind"] != "known_bad"]
         if not _ran("status"):
             required.append(dispatcher_operation(
                 "orient", reason="edits such as touched require orientation (status) in this process",
@@ -1197,19 +1209,64 @@ def init(
         if _SESSION_STATE.workflow_binding is None:
             return None
         from odibi_anchor._dispatcher._workflow_admission import bound_workflow
-        from odibi_anchor.codebase._workflow import WorkflowError
+        from odibi_anchor._dispatcher._workflow_evidence import collect_candidate, runtime_environment
+        from odibi_anchor.codebase._workflow import WorkflowError, digest
+
         try:
             state = bound_workflow(_DEFAULT_DB_PATH, session_state=_SESSION_STATE)
         except WorkflowError:
-            return None
+            return []  # A stale binding must not fall back to keyword matches.
         if state is None:
-            return None
+            return []
         measurements = state.get("measurements") or {}
-        return [
-            {"id": criterion["id"], "expected": criterion.get("expected", ""),
-             "status": (measurements.get(criterion["id"]) or {}).get("status", "pending")}
-            for criterion in state["plan"].get("criteria", [])
-        ]
+        review = state.get("review_result")
+        subject = None
+        if state.get("candidate") and (measurements or review):
+            try:
+                current = collect_candidate(_DEFAULT_DB_PATH, session_state=_SESSION_STATE,
+                                            workflow_id=state["workflow_id"])
+                if current == state["candidate"]:
+                    subject = digest(current)
+            except (RuntimeError, OSError):
+                # A prior producer's acknowledgements may no longer describe this
+                # checkout. Show stale evidence; only implemented can recapture it.
+                subject = None
+
+        projected = []
+        environments = {}
+        for criterion in state["plan"]["criteria"]:
+            method = criterion["method"]
+            receipt = review if method == "review" else measurements.get(criterion["id"])
+            status = "pending"
+            if receipt:
+                evidence = receipt.get("record" if method == "review" else "result")
+                current_receipt = (
+                    subject is not None and receipt.get("candidate_sha256") == subject
+                    and receipt.get("plan_sha256") == state["plan_sha256"]
+                    and evidence is not None and receipt.get("evidence_ref") == digest(evidence)
+                    and (method == "review" or (receipt.get("method") == method
+                                                and receipt.get("criterion_id") == criterion["id"]))
+                )
+                if current_receipt and method in {"pytest", "command"}:
+                    name = criterion.get("environment")
+                    if name not in environments:
+                        try:
+                            environments[name] = digest(runtime_environment(name))
+                        except (ValueError, OSError, RuntimeError):
+                            environments[name] = None
+                    current_receipt = bool(
+                        environments[name] and receipt.get("environment_sha256") == environments[name]
+                    )
+                status = receipt["status"] if current_receipt else "stale"
+            projected.append({"id": criterion["id"], "expected": criterion["expected"], "status": status})
+        if subject is not None:
+            try:
+                latest = bound_workflow(_DEFAULT_DB_PATH, session_state=_SESSION_STATE)
+            except WorkflowError:
+                return []
+            if not latest or latest["generation"] != state["generation"]:
+                return []
+        return projected
 
     def _review_with_task_scope(**review_kwargs):
         scope = _active_task_scope()
@@ -1510,6 +1567,8 @@ def init(
     ):
         from odibi_anchor._dispatcher._effects import dispatch_succeeded
         passed = dispatch_succeeded(action, result, err)
+        if action == "known_bad" and isinstance(result, dict) and result.get("metrics", {}).get("status") == "block":
+            passed = False
         if (action == "gate" and passed and
                 _SESSION_STATE.checkpoint_in_progress is None):
             from odibi_anchor.codebase.structured_learning_context import (

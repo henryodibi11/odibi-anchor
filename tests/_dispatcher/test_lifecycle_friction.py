@@ -68,7 +68,8 @@ def lifecycle(tmp_path, monkeypatch):
     def restart():
         return init(root=str(target), project="alpha", output_format="dict")[0]
 
-    def producer(planned, *, risk="medium", task_risk=None, criteria_targets=("test_pkg.py",), baseline=None):
+    def producer(planned, *, risk="medium", task_risk=None, criteria_targets=("test_pkg.py",), baseline=None,
+                 preset=None):
         anchor("orient", output_format="dict")
         anchor("new_session", name="plan", inline=True, output_format="dict")
         anchor("task", "Plan module change", goal="Change module values", mode="analysis",
@@ -93,8 +94,9 @@ def lifecycle(tmp_path, monkeypatch):
         anchor("new_session", name="produce", inline=True, output_format="dict")
         # task_risk="unset" states no risk, so the producer inherits the plan's.
         stated = {} if task_risk == "unset" else {"risk": task_risk or risk}
+        options = {"preset": preset} if preset else {"mode": "implementation", "work_type": "change"}
         task = anchor("task", "Implement module change", goal="Change module values",
-                      mode="implementation", work_type="change", execution_mode="source_change",
+                      **options, execution_mode="source_change",
                       **stated, trust_domain="personal", workflow_id=draft["workflow_id"],
                       acceptance_criteria=["Fixture tests pass"], output_format="dict")
         return draft, task
@@ -540,6 +542,50 @@ def test_interrupted_producer_retains_checks_and_gate(lifecycle, monkeypatch):
     assert not stale["done"] and not stale["candidate_current"]
 
 
+def test_change_close_after_edit_and_measurement_reconnects(lifecycle, monkeypatch):
+    anchor = lifecycle.anchor
+    paths = lifecycle.paths[:1]
+    lifecycle.producer(paths, risk="low", preset="change")
+    advance(anchor, "accept_plan")
+    anchor("known_bad", changed_files=paths)
+    (lifecycle.target / paths[0]).write_text("VALUE = 2\n")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    rebound = anchor("task_rebind")
+    assert rebound["continuity"]["refreshed"]["known_bad"] == paths
+    assert not rebound["continuity"]["restored"]["touched"]
+    anchor("touched", paths[0])
+    _git(lifecycle.target, "commit", "-am", "candidate")
+    anchor("preflight")
+    advance(anchor, "implemented")
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    assert anchor("task_rebind")["continuity"]["restored"]["verification"] == ["preflight", "test"]
+    with pytest.raises(RuntimeError, match="review"):
+        anchor("gate")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    assert anchor("task_rebind")["continuity"]["restored"]["verification"] == ["preflight", "test"]
+    def unexpected(*args, **kwargs):
+        pytest.fail("The measured test must not run twice")
+    monkeypatch.setattr("odibi_anchor._dispatcher._session_tools.run_pytest", unexpected)
+    closed = anchor("learning", "close", run_checks=True, outcome="nothing_reusable_learned")
+    assert closed["accepted_task_closure"]["status"] == "closed"
+    assert closed["workflow"]["review_required"]
+
+
+def test_rebind_rejects_environment_drift(lifecycle, monkeypatch):
+    anchor = lifecycle.anchor
+    _implemented(lifecycle)
+    anchor("preflight")
+    anchor("test", target=["test_pkg.py"], workflow_criterion="ok")
+    anchor = lifecycle.restart()
+    anchor("orient")
+    monkeypatch.setattr("odibi_anchor._dispatcher._workflow_evidence.runtime_environment", lambda name=None: {})
+    assert not anchor("task_rebind")["continuity"]["restored"].get("verification")
+
+
 def test_rebind_invalidates_checks_on_candidate_drift(lifecycle):
     anchor = lifecycle.anchor
     _implemented(lifecycle)
@@ -635,8 +681,11 @@ def test_review_reports_workflow_measured_criteria_instead_of_unverified():
         workflow_criteria=[{"id": "ok", "expected": "Fixture tests pass", "status": "satisfied"}],
         output_format="dict",
     )
-    unverified = [item for item in result["findings"] if item.startswith("UNVERIFIED CRITERION")]
-    assert unverified == ["UNVERIFIED CRITERION: 'Documentation explains rollout' — no matching change found in diff."]
+    assert not any(item.startswith("UNVERIFIED CRITERION") for item in result["findings"])
+    assert any(item.startswith("UNLINKED CRITERION: 'Documentation explains rollout'") for item in result["findings"])
+    measured, prose = result["samples"]["criteria"]
+    assert measured["matched"] and measured["workflow_status"] == "satisfied"
+    assert not prose["matched"] and prose["workflow_status"] == "unlinked"
 
 
 def test_review_rejects_caller_supplied_workflow_criteria(lifecycle):

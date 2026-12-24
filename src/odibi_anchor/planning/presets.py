@@ -125,26 +125,31 @@ def start_inline(anchor, result):
     result["workflow"] = anchor("workflow", "status", output_format="dict")
 
 
-def check_inline(anchor, path, session, review):
+def check_inline(anchor, path, session, review, timings):
     from odibi_anchor._dispatcher._workflow_admission import bound_workflow
     from odibi_anchor._dispatcher._workflow_evidence import _accepted_task, check_claim, collect_candidate, runtime_environment
     from odibi_anchor.codebase._workflow import digest
 
-    task = _accepted_task(path, session, session.task_window_id)["task"]
-    if task.get("preset") != "quick_change":
-        raise ValueError("run_checks requires an accepted quick_change")
+    task = _accepted_task(path, session, session.task_window_id, require_open=True)["task"]
+    if task.get("preset") not in {"quick_change", "change"} or task["profile"]["execution_mode"] != "source_change":
+        raise ValueError("run_checks requires an accepted quick_change or change source producer")
     state = bound_workflow(path, session_state=session)
-    if state["progress"] not in {"planned", "implemented"} or state["status"] != "active":
-        raise ValueError("Resume the active quick_change plan before checking")
+    if (not state or state["progress"] not in {"planned", "implemented"} or state["status"] != "active"
+            or any(c["method"] not in {"pytest", "command"} for c in state["plan"]["criteria"])):
+        raise ValueError("run_checks requires an active accepted plan with only command or pytest criteria")
     current = collect_candidate(path, session_state=session, workflow_id=state["workflow_id"])
-    if not current["snapshot"]["clean_head"] or not current["snapshot"]["changed_paths"]:
-        raise ValueError("Commit the declared changes locally on a clean branch before running quick_change checks")
+    if (current["kind"] != "git" or current["producer"] != session.task_window_id
+            or not current["snapshot"]["clean_head"] or not current["snapshot"]["changed_paths"]):
+        raise ValueError("Commit the declared changes locally on a clean branch before running checks as producer")
     if current != state["candidate"]:
         state = _advance(anchor, state, "implemented")
+    measured = {t["evidence_ref"] for t in timings if t["action"] == "test" and t.get("passed") and t.get("evidence_ref")}
     for check in state["plan"]["criteria"]:
         key = check["id"]
         prior = state["measurements"].get(key, {})
         if (prior.get("status") == "satisfied" and prior.get("candidate_sha256") == digest(state["candidate"])
+                and prior.get("plan_sha256") == state["plan_sha256"] and prior.get("method") == check["method"]
+                and prior.get("evidence_ref") in measured and prior["evidence_ref"] == digest(prior.get("result"))
                 and prior.get("environment_sha256") == digest(runtime_environment(check.get("environment")))):
             continue
         options = {"target": check["test_targets"]} if check["method"] == "pytest" else {}
@@ -153,8 +158,11 @@ def check_inline(anchor, path, session, review):
             raise RuntimeError(f"Check {key} failed; inspect the measurement and correct the candidate before closure")
     claim = check_claim(path, session_state=session, workflow_id=state["workflow_id"])
     if not claim["tests_passed"]:
-        raise RuntimeError("Quick change evidence is stale; recapture the candidate and repeat the checks")
+        raise RuntimeError("Change evidence is stale; recapture the candidate and repeat the checks")
     if review is not None:
         _advance(anchor, bound_workflow(path, session_state=session), "review", review=review)
-    anchor("preflight", output_format="dict")
+    preflight = next((t for t in reversed(timings) if t["action"] in {"preflight", "touched", "checkpoint", "gate"}
+                      and (t["action"] != "gate" or t.get("passed"))), {})
+    if preflight.get("candidate_sha256") != digest(state["candidate"]):
+        anchor("preflight", output_format="dict")
     anchor("review", output_format="dict")

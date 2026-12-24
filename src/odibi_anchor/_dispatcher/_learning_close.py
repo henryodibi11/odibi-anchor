@@ -47,17 +47,31 @@ def _prepare(state, assessment):
 
 
 def close_task(anchor, state, timings, files_changed, path=None, /, *, output_format="dict", not_consulted=False,
-               run_checks=False, review=None, **assessment):
+               memory_feedback=None, run_checks=False, review=None, **assessment):
     if output_format not in ("dict", "json") or type(not_consulted) is not bool:
         raise ValueError("close requires a supported output_format and a boolean not_consulted")
     if not state.task_window_id or not state.active_task_profile or state.terminal_status:
         raise RuntimeError("BLOCKED: close requires an open accepted task; inspect anchor('status')")
     capture = _prepare(state, assessment)
+    feedback = []
+    if memory_feedback is not None:
+        from odibi_anchor._dispatcher._memory_actions import FEEDBACK_FIELDS
+
+        if not isinstance(memory_feedback, list):
+            raise ValueError("memory_feedback must be a list of memory commands")
+        for index, item in enumerate(memory_feedback):
+            fields = dict(item) if isinstance(item, dict) else {}
+            command = fields.pop("command", None)
+            if not isinstance(command, str) or command not in FEEDBACK_FIELDS:
+                raise ValueError(f"memory_feedback[{index}].command must be disposition or evaluate")
+            if not fields.keys() <= FEEDBACK_FIELDS[command]:
+                raise ValueError(f"memory_feedback[{index}] contains unsupported {command} fields")
+            feedback.append((command, fields))
     if type(run_checks) is not bool or (review is not None and not run_checks):
-        raise ValueError("quick_change review requires run_checks=True")
+        raise ValueError("review requires run_checks=True")
     if run_checks:
         from odibi_anchor.planning.presets import check_inline
-        check_inline(anchor, path, state, review)
+        check_inline(anchor, path, state, review, timings[state.task_verification_epoch or 0:])
     epoch = state.task_verification_epoch
     warnings = []
     if state.active_task_profile.execution_mode == "read_only":
@@ -77,6 +91,8 @@ def close_task(anchor, state, timings, files_changed, path=None, /, *, output_fo
             )
         warnings.extend(gate["envelope"]["warnings"])
         gate_status = "passed"
+    for command, fields in feedback:
+        anchor("memory", command, **fields, output_format="dict")
     if not_consulted:
         anchor("memory", "disposition", disposition="not_consulted", all_pending=True,
                reason={"basis": "Caller confirmed pending selections were not consulted."}, output_format="dict")

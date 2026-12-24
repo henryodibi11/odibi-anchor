@@ -55,7 +55,9 @@ Use an absolute, owner-private path, pointing to your existing decision database
 
 ### Close a task
 
-Use `anchor("learning", "close", lesson="Compare the exported count against the source count.")` or `anchor("learning", "close", outcome="nothing_reusable_learned")`. Add `not_consulted=True` only if you did not consult any pending selections. Record dispositions and evaluate applied memories otherwise. The first memory lifecycle upgrade to schema v4 backs up the database before adding this disposition. Closure runs or reuses the current gate and records the assessment. Check the returned closure status before reporting completion. Workflow review and delivery remain separate.
+Use `anchor("learning", "close", lesson="Compare the exported count against the source count.")` or `anchor("learning", "close", outcome="nothing_reusable_learned")`. Optional `memory_feedback` accepts an ordered list of `disposition` and `evaluate` commands. Add `not_consulted=True` only if you did not consult any remaining selections. Omitted feedback stays unknown. Mandatory safety instructions still apply.
+
+For a `change` or `quick_change` producer on a clean local Git commit, pass `run_checks=True` to submit the candidate and run its accepted pytest or command criteria, preflight and self-review. Check the commands before opting in. On reconnect, orient and rebind the exact task. Inspect `continuity` for restored checks, refreshed path checks and evidence that needs repeating. Anchor still requires explicit `touched` registration for unregistered edits. Closure runs or reuses the gate and records the assessment. Check the returned closure status. Workflow review and delivery remain separate.
 
 ## Modes are contracts
 

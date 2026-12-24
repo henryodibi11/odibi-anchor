@@ -113,13 +113,24 @@ def _current_candidate(memory_db, session_state):
     from odibi_anchor._dispatcher._workflow_evidence import collect_candidate
 
     state = bound_workflow(memory_db, session_state=session_state)
-    if not state or state['progress'] != 'implemented' or state['status'] != 'active':
-        return None
-    candidate = state['candidate']
-    if candidate['kind'] != 'git' or candidate['producer'] != session_state.task_window_id:
+    if (not state or state['progress'] not in {'planned', 'implemented'} or state['status'] != 'active'
+            or state['plan']['execution_mode'] != 'source_change'):
         return None
     live = collect_candidate(memory_db, session_state=session_state, workflow_id=state['workflow_id'])
-    return state if candidate == live else None
+    if live['kind'] != 'git' or live['producer'] != session_state.task_window_id:
+        return None
+    # Preflight can precede implemented. Bind it to the same observed snapshot,
+    # without advancing the workflow or claiming the producer submitted it.
+    if state['progress'] == 'planned':
+        return {**state, 'candidate': live}
+    return state if state['candidate'] == live else None
+
+
+def _runtime(session_state):
+    from odibi_anchor._dispatcher._workflow_evidence import runtime_environment
+    from odibi_anchor.codebase._workflow import digest
+
+    return digest([session_state.runtime_loaded_fingerprint, runtime_environment()])
 
 
 def record_verification(memory_db, session_state, entry, result):
@@ -130,8 +141,13 @@ def record_verification(memory_db, session_state, entry, result):
     record = _read(store)
     if not record or record['accepted_record_sha256'] != accepted_record_sha256(memory_db, session_state.task_window_id):
         return
+    action = entry['action']
     previous = record.pop('verification', None)
     if previous:
+        if action == 'gate':
+            # A rejected gate invalidates the gate, not its independent inputs.
+            previous.pop('gate', None)
+            record['verification'] = previous
         _write(store, record)  # An interrupted or failed replacement must never resurrect a pass.
     if not entry['passed'] or entry.get('executed') is False:
         return
@@ -139,14 +155,17 @@ def record_verification(memory_db, session_state, entry, result):
     if not state:
         return
     identity = digest(state['candidate'])
-    checks = previous if previous and previous['candidate'] == identity else {'candidate': identity}
-    action = entry['action']
+    runtime = _runtime(session_state)
+    checks = previous if (previous and previous['candidate'] == identity and previous.get('runtime') == runtime) else {
+        'candidate': identity, 'runtime': runtime}
+    checks.pop('gate', None)
     if action == 'test':
         key = result.get('workflow_measurement', {}).get('criterion_id')
         measured = state['measurements'].get(key)
         if not measured or measured['status'] != 'satisfied':
             return
-        checks['test'] = {'criterion': key, 'digest': digest(measured)}
+        checks.setdefault('tests', {})[key] = digest(measured)
+        entry['evidence_ref'] = measured['evidence_ref']
     elif action == 'gate':
         checks['gate'] = session_state.learning_obligation_id
     else:
@@ -161,20 +180,23 @@ def _verified_actions(memory_db, session_state, checks):
     from odibi_anchor.codebase.structured_learning_context import active_learning_obligation
 
     state = _current_candidate(memory_db, session_state)
-    if not state or digest(state['candidate']) != checks['candidate']:
+    if (not state or digest(state['candidate']) != checks['candidate']
+            or checks.get('runtime') != _runtime(session_state)):
         return []
     actions = []
     if checks.get('preflight') is True:
-        actions.append({'action': 'preflight'})
-    if 'test' in checks:
-        key = checks['test']['criterion']
+        actions.append({'action': 'preflight', 'candidate_sha256': checks['candidate']})
+    for key, expected in checks.get('tests', {}).items():
         measurement = state['measurements'].get(key)
         if (not measurement or measurement['status'] != 'satisfied'
-                or digest(measurement) != checks['test']['digest']
+                or digest(measurement) != expected or measurement['criterion_id'] != key
+                or measurement['plan_sha256'] != state['plan_sha256']
+                or measurement['evidence_ref'] != digest(measurement['result'])
                 or measurement['candidate_sha256'] != checks['candidate']):
             return []
         criterion = next(c for c in state['plan']['criteria'] if c['id'] == key)
-        if digest(runtime_environment(criterion.get('environment'))) != measurement['environment_sha256']:
+        if (criterion['method'] != measurement['method'] or
+                digest(runtime_environment(criterion.get('environment'))) != measurement['environment_sha256']):
             return []
         actions.append({'action': 'test', 'test_target': criterion.get('test_targets'),
                         'evidence_ref': measurement['evidence_ref']})
@@ -208,6 +230,14 @@ def record_continuity(memory_db, *, session_state, action, kwargs, result, diff_
                   "known_bad": {}, "touched": {}, "skills": {}, "spec": None}
     if action == "known_bad":
         paths = kwargs.get("changed_files") or ([kwargs["target"]] if kwargs.get("target") else [])
+        record['refreshable'] = (result.get('metrics', {}).get('status') == 'ok' and
+                                 not set(kwargs).difference({'changed_files', 'output_format', 'db_path', 'project'}))
+        record['known_bad'] = {}
+        record['known_bad_runtime'] = session_state.runtime_loaded_fingerprint
+        if result.get('metrics', {}).get('status') == 'block':
+            record.pop('verification', None)
+            _write(store, record)
+            return
         for item in paths if isinstance(paths, (list, tuple)) else ():
             relative = _relative(str(item), target_root)
             record["known_bad"][relative] = _file_sha256(target_root / relative)
@@ -310,11 +340,19 @@ def restore_continuity(memory_db, *, session_state, files_changed, files_created
         if sha(relative) != checked and not (
             relative in touched_ok and sha(relative) == record["touched"][relative].get("sha256"))
     )
-    if known_bad and not stale:
+    refresh = None
+    if known_bad and record.get('known_bad_runtime') != session_state.runtime_loaded_fingerprint:
+        not_restored.append({'kind': 'known_bad', 'name': task_window_id, 'reason': 'runtime_changed'})
+    elif known_bad and not stale:
         timings.append({"action": "known_bad", "elapsed_ms": 0.0, "error": None, "passed": True,
                         "synthetic": "task_continuity"})
         restored["known_bad"] = sorted(known_bad)
     elif stale:
+        if record.get('refreshable') and not record['touched'] and not databricks:
+            from odibi_anchor._dispatcher._workflow_evidence import planned_source_paths
+
+            if set(known_bad) == planned_source_paths(memory_db, session_state=session_state):
+                refresh = sorted(known_bad)
         not_restored.append({"kind": "known_bad", "name": ", ".join(stale[:10]), "reason": "content_changed"})
     for name, expected in sorted(record["skills"].items()):
         try:
@@ -350,7 +388,10 @@ def restore_continuity(memory_db, *, session_state, files_changed, files_created
         else:
             not_restored.append({'kind': 'verification', 'name': task_window_id,
                                  'reason': 'candidate_or_evidence_unavailable'})
-    return {"status": "restored", "restored": restored, "not_restored": not_restored}
+    result = {"status": "restored", "restored": restored, "not_restored": not_restored}
+    if refresh:
+        result['refresh_known_bad'] = refresh
+    return result
 
 
 def discard_continuity(memory_db, task_window_id: str) -> None:

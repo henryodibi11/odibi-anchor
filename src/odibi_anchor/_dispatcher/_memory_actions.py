@@ -397,6 +397,8 @@ def _memory_diagnostics(path: str, *, project: str | None = None, **payload: Any
                     "rate": numerator / denominator if denominator else None}
         disposed = sum(dispositions.values())
         counts["pending"] = counts["selections"] - disposed
+        counts["unknown_dispositions"] = counts["pending"]
+        counts["unknown_outcomes"] = counts["applications"] - counts["evaluations"]
         counts["not_consulted"] = dispositions.get("not_consulted", 0)
         counts["explicitly_considered"] = disposed - counts["not_consulted"]
         counts["applied_selections"] = counts["selections"] - counts["selected_never_applied"]
@@ -1009,6 +1011,15 @@ def build_task_memory_context(
     }
 
 
+FEEDBACK_FIELDS = {
+    "disposition": {
+        "selection_id", "memory_id", "disposition", "reason", "replacement_memory_id",
+        "action", "context", "all_pending",
+    },
+    "evaluate": {"application_id", "memory_id", "outcome", "evidence"},
+}
+
+
 def memory_action(
     root: str | Path, args: tuple[Any, ...], kwargs: dict[str, Any], *,
     session_state: Any, query_fn: Any, render_fn: Any,
@@ -1101,10 +1112,7 @@ def memory_action(
             resolve_task_selection,
         )
 
-        unknown = set(payload) - {
-            "selection_id", "memory_id", "disposition", "reason", "replacement_memory_id",
-            "action", "context", "all_pending",
-        }
+        unknown = set(payload) - FEEDBACK_FIELDS[selector]
         if unknown:
             raise ValueError(
                 f"unknown memory disposition arguments: {sorted(unknown)}. "
@@ -1147,7 +1155,7 @@ def memory_action(
     if selector == "evaluate":
         from odibi_anchor.codebase._memory_lifecycle import evaluate_application_effects
 
-        unknown = set(payload) - {"application_id", "memory_id", "outcome", "evidence"}
+        unknown = set(payload) - FEEDBACK_FIELDS[selector]
         if unknown:
             raise ValueError(
                 f"unknown memory evaluate arguments: {sorted(unknown)}. "

@@ -132,7 +132,7 @@ Exact-project candidates still rank first. This standing boundary does not cross
 personal/work authorities, or infer `cross_project` scope, and it does not activate or confirm
 the candidate.
 
-Every selection needs a truthful supported disposition before closure. If bounded retrieval
+Ordinary feedback is optional. Report only supported dispositions and evaluations. If bounded retrieval
 is unavailable, retain that unavailable boundary and follow the runtime's fail-closed or
 degraded result without widening scope or inventing evidence. Do not manufacture this review
 or a learning obligation for trivial/read-only work that has no accepted durable task.

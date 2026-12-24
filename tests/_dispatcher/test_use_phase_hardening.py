@@ -136,8 +136,9 @@ def test_explicit_continuation_creates_fresh_task_without_new_session(tmp_path, 
         ("analysis", False, True),
     ],
 )
-def test_learning_assessment_requires_evaluation_for_applied_task_memory(
-    tmp_path, monkeypatch, mode, gated, restart,
+@pytest.mark.parametrize("feedback", ["unknown", "applied", "evaluated"])
+def test_learning_assessment_preserves_optional_task_memory_feedback(
+    tmp_path, monkeypatch, mode, gated, restart, feedback,
 ):
     memory_db = tmp_path / "anchor-home" / ".agent_memory.db"
     monkeypatch.setenv("ANCHOR_HOME", str(tmp_path / "anchor-home"))
@@ -176,37 +177,20 @@ def test_learning_assessment_requires_evaluation_for_applied_task_memory(
         anchor("task_rebind", task_window_id=task["task_window_id"], output_format="dict")
     if gated:
         anchor("gate", output_format="dict")
-    with pytest.raises(RuntimeError, match="require an explicit disposition"):
-        anchor("learning", "assess", outcome="nothing_reusable_learned", output_format="dict")
-    assert anchor("status", output_format="dict")["operating_protocol"]["task_closure"]["state"] == "open"
-    disposed = anchor(
-        "memory",
-        "disposition",
-        selection_id=selected[0]["selection_id"],
-        disposition="applied",
-        reason={"basis": "The compatibility warning shaped verification."},
-        action="add installed-package probe",
-        output_format="dict",
-    )
-    application = disposed["results"][0]["application"]
-
-    with pytest.raises(RuntimeError, match="require evidence-backed evaluation"):
-        anchor(
-            "learning",
-            "assess",
-            outcome="nothing_reusable_learned",
-            output_format="dict",
+    applications, evaluations = [], []
+    if feedback != "unknown":
+        disposed = anchor(
+            "memory", "disposition", selection_id=selected[0]["selection_id"], disposition="applied",
+            reason={"basis": "The compatibility warning shaped verification."},
+            action="add installed-package probe", output_format="dict",
         )
-
-    assert anchor("status", output_format="dict")["operating_protocol"]["task_closure"]["state"] == "open"
-    evaluation = anchor(
-        "memory",
-        "evaluate",
-        application_id=application["application_id"],
-        outcome="helpful",
-        evidence={"test": "installed-package probe passed"},
-        output_format="dict",
-    )
+        applications.append(disposed["results"][0]["application"]["application_id"])
+    if feedback == "evaluated":
+        evaluation = anchor(
+            "memory", "evaluate", application_id=applications[0], outcome="helpful",
+            evidence={"test": "installed-package probe passed"}, output_format="dict",
+        )
+        evaluations.append(evaluation["evaluation_id"])
     assessment = anchor(
         "learning",
         "assess",
@@ -217,5 +201,5 @@ def test_learning_assessment_requires_evaluation_for_applied_task_memory(
     if gated or mode == "analysis":
         assert assessment["accepted_task_closure"]["status"] == "closed"
         memory = assessment["terminal_task_record"]["record"]["memory"]
-        assert [row["application_id"] for row in memory["applications"]] == [application["application_id"]]
-        assert [row["evaluation_id"] for row in memory["evaluations"]] == [evaluation["evaluation_id"]]
+        assert [row["application_id"] for row in memory["applications"]] == applications
+        assert [row["evaluation_id"] for row in memory["evaluations"]] == evaluations

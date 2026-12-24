@@ -130,8 +130,8 @@ def test_close_cli_batch_uses_the_accepted_task(tmp_path, monkeypatch, capsys):
     assert closed["operating_protocol"]["task_closure"]["closed_as"] == "completed"
 
 
-@pytest.mark.parametrize("applied", [False, True])
-def test_close_requires_honest_memory_accounting(runtime, tmp_path, applied):
+@pytest.mark.parametrize("feedback", ["unknown", "not_consulted", "applied", "evaluated"])
+def test_close_records_only_explicit_memory_feedback(runtime, tmp_path, feedback):
     from odibi_anchor.codebase.memory_context import append_memory
 
     anchor, _ = runtime
@@ -139,20 +139,40 @@ def test_close_requires_honest_memory_accounting(runtime, tmp_path, applied):
                   tags=["question"], project="all")
     task = _read_only_task(anchor)
     selected, = task["memory_context"]["selections"]
-    if applied:
-        anchor("memory", "disposition", selection_id=selected["selection_id"], disposition="applied",
-               action="bound the inquiry", reason={"basis": "Shaped the inquiry"})
-        with pytest.raises(RuntimeError, match="evaluation"):
-            anchor("learning", "close", not_consulted=True, lesson="Check the scope first.")
-        anchor("memory", "evaluate", memory_id=selected["memory_id"], outcome="helpful",
-               evidence={"scope": "Inquiry remained read-only"})
-    else:
-        with pytest.raises(RuntimeError, match="not_consulted"):
-            anchor("learning", "close", outcome="nothing_reusable_learned")
-    closed = anchor("learning", "close", outcome="nothing_reusable_learned", not_consulted=True)
+    options = {}
+    if feedback == "not_consulted":
+        options["not_consulted"] = True
+    if feedback in {"applied", "evaluated"}:
+        options["memory_feedback"] = [dict(
+            command="disposition", selection_id=selected["selection_id"], disposition="applied",
+            action="bound the inquiry", reason={"basis": "Shaped the inquiry"},
+        )]
+        if feedback == "evaluated":
+            options["memory_feedback"].append(dict(
+                command="evaluate", memory_id=selected["memory_id"], outcome="helpful",
+                evidence={"scope": "Inquiry remained read-only"},
+            ))
+    closed = anchor("learning", "close", outcome="nothing_reusable_learned", **options)
     memory = closed["terminal_task_record"]["record"]["memory"]
-    assert memory["dispositions"][0]["disposition"] == ("applied" if applied else "not_consulted")
-    assert len(memory["evaluations"]) == int(applied)
+    assert len(memory["selections"]) == 1
+    expected = [] if feedback == "unknown" else ["not_consulted" if feedback == "not_consulted" else "applied"]
+    assert [row["disposition"] for row in memory["dispositions"]] == expected
+    assert len(memory["applications"]) == int(feedback in {"applied", "evaluated"})
+    assert [row["outcome"] for row in memory["evaluations"]] == (["helpful"] if feedback == "evaluated" else [])
+
+
+@pytest.mark.parametrize("item", [
+    {"command": "promotion"}, {"command": "disposition", "db_path": "other.db"},
+    {"command": "evaluate", "memory_id": "missing", "outcome": "helpful", "evidence": {}},
+])
+def test_invalid_close_feedback_does_not_capture_or_assess(runtime, item):
+    anchor, _ = runtime
+    _read_only_task(anchor)
+    with pytest.raises(ValueError):
+        anchor("learning", "close", lesson="Check the scope first.", memory_feedback=[item])
+    assert anchor("status")["operating_protocol"]["task_closure"]["state"] == "open"
+    exported = anchor("learning", "export")
+    assert exported["items"] == exported["assessments"] == []
 
 
 def test_read_only_task_reports_open_until_assessment_closes_it_as_completed(runtime):

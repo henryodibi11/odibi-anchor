@@ -290,8 +290,8 @@ def touched(path: str, *, created: bool = False, root: str = "") -> dict:
 
     # Reinforce the accepted task's bounded review without widening retrieval.
     result["memory_hint"] = (
-        "MUST: Dispose every accepted task-memory selection before learning assessment; "
-        "evaluate any selection that influenced this change."
+        "Optional: record supported dispositions and evaluations in memory_feedback at learning close. "
+        "Leave unknown outcomes unanswered."
     )
 
     # Self-review hint for .py files

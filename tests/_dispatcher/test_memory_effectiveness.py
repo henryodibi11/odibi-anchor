@@ -72,6 +72,8 @@ def test_effectiveness_distinguishes_selections_applications_and_task_windows(tm
     counts = report["counts"]
     assert counts["selections"] == 9
     assert counts["pending"] == 1
+    assert counts["unknown_dispositions"] == 1
+    assert counts["unknown_outcomes"] == 1
     assert counts["not_consulted"] == 3
     assert counts["explicitly_considered"] == 5
     assert counts["applied_selections"] == 4

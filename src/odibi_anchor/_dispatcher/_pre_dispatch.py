@@ -89,44 +89,12 @@ def run_pre_dispatch_enforcement(
             "or project routing changes. Use anchor('learning', 'capture', ...) when needed, "
             "then anchor('learning', 'assess', ...)."
         )
-    # Read-only and pre-gate tasks create their obligation during dispatch;
-    # their selected/applied memories already belong to the accepted task.
+    # Ordinary memory feedback is optional; failed actions still need accounting.
     if (
         action == "learning"
         and (str(args[0]).lower().strip() if args else "list") in {"assess", "close"}
         and owner_task is not None
     ):
-        from odibi_anchor._dispatcher._boot import _ENV
-        from odibi_anchor.codebase._memory_lifecycle import (
-            pending_task_selections,
-            unevaluated_task_applications,
-        )
-
-        pending = pending_task_selections(
-            _ENV["memory_db"], task_window_id=owner_task,
-        )
-        closing = str(args[0]).lower().strip() == "close"
-        if pending and not (closing and kwargs.get("not_consulted") is True):
-            memory_ids = [item["memory_id"] for item in pending]
-            raise RuntimeError(
-                "BLOCKED: selected task memories require an explicit disposition before "
-                f"learning assessment: {memory_ids}. Use anchor('memory', 'disposition', "
-                "memory_id='...', disposition='applied|irrelevant|not_consulted|suspect|superseded', "
-                "reason={...}). When every pending selection is irrelevant, use one call with "
-                "all_pending=True, disposition='irrelevant', reason={...}; never loop those calls."
-                " For close, pass not_consulted=True only when no pending selection was consulted."
-            )
-        unevaluated = unevaluated_task_applications(
-            _ENV["memory_db"], task_window_id=owner_task,
-        )
-        if unevaluated:
-            application_ids = [item["application_id"] for item in unevaluated]
-            raise RuntimeError(
-                "BLOCKED: applied task memories require evidence-backed evaluation before "
-                f"learning assessment: {application_ids}. Use anchor('memory', 'evaluate', "
-                "application_id='...', outcome='helpful|not_helpful|harmful|superseded', "
-                "evidence={...})."
-            )
         if active_obligation is not None and kwargs.get("outcome") == "nothing_reusable_learned":
             epoch = getattr(session_state, "task_verification_epoch", None)
             # A rejected closure or help attempt is lifecycle bookkeeping, not a

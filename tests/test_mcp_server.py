@@ -2025,6 +2025,11 @@ _TYPED_CALLS = [
         "signal_key": "tests.slow", "project_refs": [], "retry_latest": False,
         "evidence": [{"reference_type": "test", "reference": "tests/test_stats.py"}],
     }, "learning"),
+    ("anchor_learning", "command", {
+        "command": "close", "outcome": "nothing_reusable_learned",
+        "memory_feedback": [{"command": "disposition", "memory_id": "m1", "disposition": "irrelevant",
+                             "reason": {"why": "different project"}}],
+    }, "learning"),
     ("anchor_memory", "command", {
         "command": "disposition", "memory_id": "m1", "disposition": "irrelevant",
         "reason": {"why": "unrelated", "checked": 0}, "all_pending": False,
@@ -2181,6 +2186,7 @@ class TestTypedTools:
         assert schemas["anchor_task"]["properties"]["continuation"]["type"] == "boolean"
         assert schemas["anchor_task"]["properties"]["trust_domain"]["type"] == "string"
         assert schemas["anchor_learning"]["properties"]["evidence"]["items"]["type"] == "object"
+        assert schemas["anchor_learning"]["properties"]["memory_feedback"]["items"]["type"] == "object"
         assert schemas["anchor_memory"]["properties"]["reason"]["type"] == "object"
 
     @pytest.mark.parametrize("context", ["explicit", "environment", "missing"])

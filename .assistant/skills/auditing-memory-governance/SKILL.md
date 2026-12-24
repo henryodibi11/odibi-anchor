@@ -68,8 +68,7 @@ learning capture, or merely because a task bootstrap returned memory selections.
 8. Verify gate-time typed verification does not depend only on retrieval luck: require a fair
    bounded sweep of eligible project-local structured-learning candidates and active memories,
    prioritizing claims with fewer prior verifier runs.
-9. Dispose every task selection. When one influenced work, record application and an
-   evidence-backed evaluation; otherwise use the truthful supported disposition. Close
+9. When a memory influenced work, record its application and evaluate it if evidence supports a verdict. Leave unknown feedback unanswered. Close
    learning with genuine observations or `nothing_reusable_learned`; never force a lesson.
 
 ## Return
