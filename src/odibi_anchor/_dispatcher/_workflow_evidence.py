@@ -156,13 +156,65 @@ def check_artifact_baseline(state, *, session_state, path):
     return observed
 
 
+_DELTA_COMMIT = re.compile(r"\d{20}\.json")
+
+
+def _file_fact(item):
+    with item.open("rb") as handle:
+        sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
+    return {"sha256": sha256, "size": item.stat().st_size}
+
+
+def collect_data_observation(plan, *, session_state, required):
+    """Observe each declared data output under the target root: file bytes or a Delta commit.
+
+    A Delta table is identified by its latest ``_delta_log`` commit version and that
+    commit's bytes, not by reading the table. ``required=False`` records absence, for
+    the pre-write observation taken at plan admission.
+    """
+    root = Path(session_state.target_root).resolve()
+    observed = {}
+    for name in _paths(plan, "data_paths"):
+        item = root / name
+        if (any(part.is_symlink() for part in (item, *item.parents) if part.is_relative_to(root))
+                or not item.resolve().is_relative_to(root)):
+            raise WorkflowError("out_of_scope", f"data output {name} requires a non-link path under the target root")
+        try:
+            if item.is_file():
+                observed[name] = {"type": "file", **_file_fact(item)}
+                continue
+            log = item / "_delta_log"
+            commits = ([entry for entry in log.iterdir() if _DELTA_COMMIT.fullmatch(entry.name)]
+                       if item.is_dir() and log.is_dir() and not log.is_symlink() else [])
+            if commits:
+                latest = max(commits, key=lambda entry: entry.name)
+                if latest.is_symlink() or not latest.is_file():
+                    raise WorkflowError("out_of_scope", f"data output {name} has a linked or irregular Delta commit")
+                fact = _file_fact(latest)
+                observed[name] = {"type": "delta", "version": int(latest.name[:20]),
+                                  "commit_sha256": fact["sha256"], "commit_size": fact["size"]}
+                continue
+            if not required and not item.exists():
+                observed[name] = None
+                continue
+        except OSError as exc:
+            raise WorkflowError("unavailable", f"data output {name} observation unavailable") from exc
+        raise WorkflowError("unavailable", f"data output {name} must be a regular file or a Delta table "
+                            "directory with _delta_log commits" + ("" if required else " (or absent)"))
+    return observed
+
+
 def collect_plan_baseline(path, *, session_state, record):
     """Observe admission without laundering pre-plan edits or adoption."""
     baseline_ref = {"accepted_task_record": record["record_id"]}
     mode = record["task"]["profile"]["execution_mode"]
-    if mode == "artifact_only":
+    if mode in {"artifact_only", "data_change"}:
         state = read_workflow(path, owner=workflow_owner(session_state),
                               workflow_id=record["task"]["workflow_binding"]["workflow_id"])
+        if mode == "data_change":
+            # Before-write state of every declared output: the rollback point and the diff base.
+            return {**baseline_ref, "data_observation": collect_data_observation(
+                state["plan"], session_state=session_state, required=False)}
         return {**baseline_ref, "artifact_observation": check_artifact_baseline(state, session_state=session_state, path=path)}
     if mode != "source_change":
         return baseline_ref
@@ -414,6 +466,26 @@ def collect_candidate(path: str | Path, *, session_state: Any,
                 raise WorkflowError("unavailable", "candidate requires existing managed regular artifacts")
             data = item.read_bytes()
             snapshot[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    elif mode == "data_change":
+        admission = state.get("admission") or {}
+        before = admission.get("baseline", {}).get("data_observation")
+        if (not isinstance(before, dict) or admission.get("authority_ref") != "accepted_task:" + baseline_task
+                or admission.get("baseline", {}).get("accepted_task_record") != base_record["record_id"]):
+            raise WorkflowError("missing_evidence", "data candidate lacks the pre-write data observation from plan "
+                                "admission; cancel this workflow and create a new data_change plan, then accept_plan")
+        kind = "data"
+        snapshot = {"data_before": before,
+                    "data_after": collect_data_observation(plan, session_state=session_state, required=True)}
+        if "source_paths" in plan:
+            root = Path(session_state.target_root).resolve()
+            snapshot["source_files"] = {}
+            for name in _paths(plan, "source_paths"):
+                item = root / name
+                if (not item.is_file() or not item.resolve().is_relative_to(root)
+                        or any(part.is_symlink() for part in (item, *item.parents) if part.is_relative_to(root))):
+                    raise WorkflowError("unavailable", "data candidate requires each source_paths entry to be an "
+                                        "existing regular non-link file under the target root")
+                snapshot["source_files"][name] = _file_fact(item)
     else:
         raise WorkflowError("unavailable", "this candidate kind has no supported content collector")
     candidate = {"kind": kind, "identity": digest(snapshot), "producer": producer, "snapshot": snapshot}
@@ -438,6 +510,18 @@ def _criterion_problems(plan: dict[str, Any]):
     # pytest and command criteria run against the files, so planned artifacts they do not
     # name in an artifact_sha256 digest are still examined; a review is judgment only.
     file_evidence = False
+    if mode == "data_change":
+        # Refuse at plan time, before any data is written, what implemented could not collect.
+        for key in ("data_paths", "source_paths"):
+            if key == "data_paths" or key in plan:
+                try:
+                    _paths(plan, key)
+                except WorkflowError as error:
+                    yield error.code, (f"data_change {error}: list the target-root-relative "
+                                       + ("data outputs, each a file or a Delta table directory" if key == "data_paths"
+                                          else "report or source files the candidate includes"))
+        if (plan.get("destination") or {}).get("kind") != "data_outputs":
+            yield "unavailable", 'data_change plans require destination {"kind": "data_outputs"}'
     for index, criterion in enumerate(criteria if isinstance(criteria, list) else []):
         if not isinstance(criterion, dict):
             continue
@@ -634,6 +718,9 @@ def review_record(review: Any, *, state: dict[str, Any], candidate: dict[str, An
         changed, root = set(snapshot["changed_paths"]), Path(session_state.target_root).resolve()
     elif candidate["kind"] == "databricks_git_folder":
         changed, root = set(snapshot["content_changes"]), None
+    elif candidate["kind"] == "data":
+        changed = set(snapshot["data_after"]) | set(snapshot.get("source_files", {}))
+        root = Path(session_state.target_root).resolve()
     else:
         changed, root = set(snapshot), Path(session_state.artifact_root).resolve()
     for name in files:

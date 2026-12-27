@@ -1931,3 +1931,84 @@ def test_source_producer_stops_only_after_restoring_its_edits_so_takeover_starts
     (target / "source.py").write_text("VALUE = 2\n")
     anchor("touched", "source.py", output_format="dict")
     assert advance(anchor, "implemented")["progress"] == "implemented"
+
+
+def _delta_commit(table, version, rows):
+    log = table / "_delta_log"
+    log.mkdir(parents=True, exist_ok=True)
+    (log / f"{version:020d}.json").write_text(f'{{"commitInfo":{{"operation":"WRITE","rows":{rows}}}}}\n')
+
+
+def test_data_change_workflow_snapshots_declared_outputs_through_qualification_and_delivery(runtime, monkeypatch):
+    from odibi_anchor import human_input, human_input_owner
+
+    anchor, _, target, _ = runtime
+    finish_producer(anchor)
+    plan = {"schema_version": 1, "goal": "Load retail_sales Bronze", "risk": "medium",
+            "execution_mode": "data_change", "scope": ["Bronze retail_sales Delta table"],
+            "exclusions": [], "constraints": [], "risks": [], "stop_conditions": [], "unresolved_decisions": [],
+            "destination": {"kind": "data_outputs"},
+            "reconciliation": {"requirements": [], "reason": "Isolated load has no linked obligations"},
+            "criteria": [{"id": "loaded", "expected": "Version 1 is committed", "method": "command",
+                          "argv": ["python", "-c", "import pathlib,sys; sys.exit(not pathlib.Path("
+                                   "'data/bronze/retail_sales/_delta_log/00000000000000000001.json').is_file())"]}]}
+    anchor("new_session", name="data_plan", inline=True, output_format="dict")
+    anchor("task", "Plan the retail_sales load", goal="Load retail_sales Bronze", preset="investigate",
+           trust_domain="personal", acceptance_criteria=["Plan declares its data outputs"], output_format="dict")
+    # Without declared outputs the plan is refused before any data is written.
+    check = anchor("workflow", "check_plan", plan=plan, output_format="dict")
+    assert check["ready"] is False and any("data_paths" in problem for problem in check["problems"])
+    plan.update(data_paths=["data/bronze/retail_sales"], source_paths=["reports/retail_sales.md"])
+    assert anchor("workflow", "check_plan", plan=plan, output_format="dict")["ready"] is True
+    draft = anchor("workflow", "create", plan=plan, request_id="data-draft", output_format="dict")["state"]
+    finish_producer(anchor)
+    table = target / "data/bronze/retail_sales"
+    _delta_commit(table, 0, 115320)  # an earlier load, so the candidate keeps a rollback version
+
+    anchor("new_session", name="data_load", inline=True, output_format="dict")
+    anchor("task", "Load retail_sales Bronze", goal="Load retail_sales Bronze", preset="data_change",
+           risk="medium", trust_domain="personal", workflow_id=draft["workflow_id"],
+           acceptance_criteria=["Version 1 is committed"], output_format="dict")
+    for skill in ("data-operations", "writing-specs"):
+        anchor("skill_loaded", skill, output_format="dict")
+    advance(anchor, "accept_plan")
+    _delta_commit(table, 1, 117180)
+    (target / "reports").mkdir()
+    (target / "reports/retail_sales.md").write_text("117,180 rows at version 1\n")
+    implemented = advance(anchor, "implemented")
+    candidate = implemented["candidate"]
+    assert candidate["kind"] == "data"
+    snapshot = candidate["snapshot"]
+    assert snapshot["data_before"]["data/bronze/retail_sales"]["version"] == 0
+    assert snapshot["data_after"]["data/bronze/retail_sales"]["version"] == 1
+    assert snapshot["source_files"]["reports/retail_sales.md"]["size"] == 26
+
+    assert anchor("test", workflow_criterion="loaded", output_format="dict")["workflow_measurement"]["status"] == "satisfied"
+    reviewed = advance(anchor, "review", findings=[])
+    assert reviewed["review_result"]["status"] == "satisfied"
+    pandas = pytest.importorskip("pandas")
+    anchor("profile_table", pandas.DataFrame({"period": ["2026-01"], "sales": [1.0]}),
+           subject="bronze.retail_sales", output_format="dict")  # data-mode gate verifies an output
+    finish_producer(anchor)
+    qualified = advance(anchor, "qualify")
+    assert qualified["progress"] == "qualified"
+    claim = anchor("workflow", "check_claim", workflow_id=draft["workflow_id"], output_format="dict")
+    assert claim["candidate_current"] is True and claim["pending"] == ["owner_approval"]
+
+    # A later Delta commit is a different candidate, even though every declared path still exists.
+    _delta_commit(table, 2, 1)
+    assert anchor("workflow", "check_claim", workflow_id=draft["workflow_id"],
+                  output_format="dict")["candidate_current"] is False
+    (table / "_delta_log" / f"{2:020d}.json").unlink()
+
+    prepared = anchor("workflow", "prepare_delivery", output_format="dict")
+    provider = SimpleNamespace(expected_owner_id="fixture-owner", assurance="fixture",
+                               transport=SimpleNamespace(name="fixture"))
+    monkeypatch.setattr(human_input_owner, "select_owner_approval_provider", lambda: provider)
+    monkeypatch.setattr(human_input, "request_human_input_record", lambda *a, **k: SimpleNamespace(
+        response=prepared["approval_response"], response_user_id="fixture-owner", transport="fixture",
+        request_id="fixture-request", response_message_id="fixture-response"))
+    advance(anchor, "request_delivery_approval")
+    verified = advance(anchor, "verify_delivery")
+    assert verified["completed"] is True and verified["progress"] == "delivery_verified"
+    assert verified["verification"]["observed"]["data"]["data/bronze/retail_sales"]["version"] == 1

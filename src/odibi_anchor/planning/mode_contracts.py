@@ -61,6 +61,12 @@ _WORKFLOW_PLAN = {
     },
 }
 
+_DATA_NOTES = [
+    "Without a workflow, data-only changes stay unphased; verify the data effect before gate.",
+    "A bound data_change workflow plan declares data_paths (target-root-relative files or Delta table "
+    'directories) and destination {"kind": "data_outputs"}; accept_plan records their before-write state.',
+]
+
 # Per-mode additions: extra records and notes. Everything else derives from the profile.
 _MODE_TABLE: dict[str, dict[str, list[Any]]] = {
     "planning": {"records": _PLANNING_RECORDS},
@@ -75,9 +81,9 @@ _MODE_TABLE: dict[str, dict[str, list[Any]]] = {
         "Use command criteria that validate and run the pipeline configuration, e.g. "
         '{"id": "run", "method": "command", "expected": "pipeline runs", "argv": [...]}.',
     ]},
-    "data": {"notes": ["Data-only changes stay unphased (no workflow); verify the data effect before gate."]},
-    "etl": {"notes": ["Data-only changes stay unphased (no workflow); verify the data effect before gate."]},
-    "refresh": {"notes": ["Data-only changes stay unphased (no workflow); verify the data effect before gate."]},
+    "data": {"notes": _DATA_NOTES},
+    "etl": {"notes": _DATA_NOTES},
+    "refresh": {"notes": _DATA_NOTES},
 }
 
 

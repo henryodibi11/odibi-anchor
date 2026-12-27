@@ -2,6 +2,12 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.33] - 2026-12-27
+
+- A `data_change` workflow can now reach `implemented`, review, qualify and delivery. Its plan declares `data_paths`, the target-root-relative outputs (regular files or Delta table directories), and `destination={"kind": "data_outputs"}`. Optional `source_paths` add report or source files.
+- `accept_plan` records each output's before-write state and `implemented` its written state: file SHA-256 and size, or a Delta table's latest `_delta_log` commit version and commit digest. Links, paths outside the target root and other directories are refused. `verify_delivery` re-reads the outputs in place.
+- `check_plan`, `create` and `accept_plan` refuse a data plan without `data_paths` or the `data_outputs` destination, before any data is written. A data workflow accepted by 0.4.32 cannot produce a candidate: cancel it and create a new plan with these fields. A `replan` that adds outputs is a scope expansion and needs high-risk owner approval.
+
 ## [0.4.32] - 2026-12-24
 
 - Quick setup accepts `instruction_root` (`--instruction-root`). New Databricks homes keep their launcher and portfolio directly in the home and install inline instructions at the Workspace user root by default. Existing layouts stay in place.

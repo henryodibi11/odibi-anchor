@@ -134,7 +134,7 @@ def linked_plan(plan, *, linked_work_item=None, prior=None):
 def expands_scope(state, plan):
     prior = state["plan"] if state.get("admission") else state.get("prior_scope")
     return bool(prior) and any(set(plan.get(key, [])) - set(prior.get(key, []))
-                               for key in ("source_paths", "artifact_paths"))
+                               for key in ("source_paths", "artifact_paths", "data_paths"))
 
 
 def work_item_plan_approval(state, *, session_state, linked_work_item=None, accepting=False):

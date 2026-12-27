@@ -38,11 +38,12 @@ class PlanDestination(TypedDict):
     """Required keys by kind: managed_artifacts none; github_ref repository+ref;
     github_release repository+tag; pypi_release name+version;
     databricks_workspace_files host; local_git_ref ref (a fully qualified
-    branch or tag of the target repository, for projects with no remote)."""
+    branch or tag of the target repository, for projects with no remote);
+    data_outputs none (the data_change plan's data_paths, written in place)."""
 
     kind: Literal[
         "managed_artifacts", "github_ref", "github_release", "pypi_release",
-        "databricks_workspace_files", "local_git_ref",
+        "databricks_workspace_files", "local_git_ref", "data_outputs",
     ]
     repository: NotRequired[str]
     ref: NotRequired[str]
@@ -89,6 +90,8 @@ class WorkflowPlan(TypedDict):
     unresolved_decisions: NotRequired[list[str]]
     source_paths: NotRequired[list[str]]
     artifact_paths: NotRequired[list[str]]
+    data_paths: NotRequired[Annotated[list[str], Field(
+        description="data_change: target-root-relative outputs, each a file or a Delta table directory.")]]
     criteria: NotRequired[list[PlanCriterion]]
     destination: NotRequired[PlanDestination]
     reconciliation: NotRequired[PlanReconciliation]
