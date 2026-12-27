@@ -7,6 +7,7 @@ All notable changes to Odibi Anchor are documented here. This project follows [S
 - A `data_change` workflow can now reach `implemented`, review, qualify and delivery. Its plan declares `data_paths`, the target-root-relative outputs (regular files or Delta table directories), and `destination={"kind": "data_outputs"}`. Optional `source_paths` add report or source files.
 - `accept_plan` records each output's before-write state and `implemented` its written state: file SHA-256 and size, or a Delta table's latest `_delta_log` commit version and commit digest. Links, paths outside the target root and other directories are refused. `verify_delivery` re-reads the outputs in place.
 - `check_plan`, `create` and `accept_plan` refuse a data plan without `data_paths` or the `data_outputs` destination, before any data is written. A data workflow accepted by 0.4.32 cannot produce a candidate: cancel it and create a new plan with these fields. A `replan` that adds outputs is a scope expansion and needs high-risk owner approval.
+- `problem link_spec` accepts the problem ID and spec name positionally, as in `anchor("problem", "link_spec", "PRB-2026-0001", "SPEC_NAME", write_version=2, expected_revision=3)`, alongside `problem_id=` and `spec=`. `anchor("help", "problem")` documents its fields and the recommendation precondition. A record without a ready recommendation now names the `update` call that fixes it.
 
 ## [0.4.32] - 2026-12-24
 

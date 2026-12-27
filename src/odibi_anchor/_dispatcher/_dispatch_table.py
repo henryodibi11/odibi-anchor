@@ -527,6 +527,7 @@ _EXAMPLES: dict[str, str | list[str]] = {
         'anchor("problem", "check_readiness", "PRB-2026-0001", stage="recommendation", output_format="dict")',
         'anchor("problem", "update", "PRB-2026-0001", hypothesis={"hypothesis": "Workers are undersized"}, write_version=2, expected_revision=1)',
         'anchor("problem", "resume", "PRB-2026-0001")',
+        'anchor("problem", "link_spec", "PRB-2026-0001", "EXPORT_SCALING", write_version=2, expected_revision=3, output_format="dict")',
     ],
     "work_item":    [
         'anchor("work_item", "create", title="Ship export scaling", outcome="Reduce processing delay", problem_record="PRB-2026-0001", depends_on=["WI-2026-0001"])',
@@ -764,6 +765,15 @@ _WORKFLOWS: dict[str, dict[str, str | list[str]]] = {
 }
 
 _ACTION_DETAILS: dict[str, list[str]] = {
+    "problem": [
+        '`link_spec`: link an implementation spec to the record\'s captured recommendation. '
+        'Positional: anchor("problem", "link_spec", "<problem ID>", "<spec name>", ...); or keywords '
+        'problem_id="<problem ID>", spec="<spec name>". Optional recommendation_revision (positive int, '
+        'default the record revision). With write_version=2 pass expected_revision (or expected_sha256) from '
+        '`show`. Precondition: the record passes check_readiness stage="recommendation": a nonblank '
+        'recommendation, recommendation_evidence citing existing evidence IDs (E1, E2), and uncertainty. '
+        'If not, `update` those fields first. Relinking the same spec writes nothing.',
+    ],
     "project": [
         '`status` returns `artifact_contract.artifacts`: select an entry by `path` (for example '
         '`PROJECT.md`) and use its `absolute_path` only when `path_status="available"`. '

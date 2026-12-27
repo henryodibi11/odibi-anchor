@@ -701,8 +701,15 @@ def problem_action(
     directory = _problem_dir(artifact_root)
     command = str(args[0]).lower().strip() if args else "list"
     command_id = str(args[1]) if len(args) > 1 else problem_id
-    if len(args) > 2:
-        raise ValueError("problem accepts a command and one subject only")
+    if command == "link_spec" and len(args) == 3:
+        # The natural positional form: link_spec, problem ID, then spec name.
+        if "spec" in changes and changes["spec"] != args[2]:
+            raise ValueError("link_spec received two different specs: positional and spec=")
+        changes["spec"] = args[2]
+    elif len(args) > 2:
+        raise ValueError("problem accepts a command and one subject only"
+                         + ("; link_spec also accepts the spec name after the problem ID"
+                            if command == "link_spec" else ""))
     if type(write_version) is not int or write_version not in {1, 2}:
         raise ValueError("write_version must be 1 (legacy coercion) or 2 (strict)")
     if type(allow_destructive) is not bool:
@@ -835,7 +842,11 @@ def problem_action(
                 raise ValueError("link_spec requires spec=...")
             readiness = _readiness(record, "recommendation")
             if not readiness["ready"]:
-                raise ValueError("; ".join(readiness["problems"]))
+                raise ValueError(
+                    "; ".join(readiness["problems"]) + ". link_spec links a spec to a captured recommendation: "
+                    f"first run anchor(\"problem\", \"update\", \"{command_id}\", recommendation=\"...\", "
+                    "recommendation_evidence=\"E1\", uncertainty=\"...\", write_version=2, expected_revision=<revision>) "
+                    "citing existing evidence IDs, check with check_readiness stage=\"recommendation\", then link_spec again")
             wrote = not any(item.get("Spec") == spec for item in record["linked_specs"])
             if wrote:
                 record["linked_specs"].append({
