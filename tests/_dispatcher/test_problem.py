@@ -360,3 +360,27 @@ def test_markdown_output_is_compact_and_human_readable(tmp_path: Path) -> None:
     )
     assert "# PRB-" in created
     assert "**Stage:** 1/7" in created
+
+
+def test_link_spec_accepts_problem_then_spec_positionally_and_guides_missing_recommendation(tmp_path: Path) -> None:
+    from odibi_anchor._dispatcher._dispatch_table import build_help_text
+
+    problem_id = _create(tmp_path, evidence={"source": "load test", "observation": "CPU exceeded 95%."})["problem_id"]
+    with pytest.raises(ValueError, match=r"captured recommendation is required.*recommendation_evidence.*link_spec again"):
+        problem_action(tmp_path, "link_spec", problem_id, "WORKER_RESIZE", write_version=2,
+                       expected_revision=1, output_format="dict")
+
+    problem_action(tmp_path, "update", problem_id, recommendation="Increase worker capacity first.",
+                   recommendation_evidence="E1", uncertainty="Demand growth may offset it.",
+                   write_version=2, expected_revision=1, output_format="dict")
+    linked = problem_action(tmp_path, "link_spec", problem_id, "WORKER_RESIZE", write_version=2,
+                            expected_revision=2, output_format="dict")
+    assert linked["linked_specs"] == ["WORKER_RESIZE"] and linked["write_performed"] is True
+    with pytest.raises(ValueError, match="two different specs"):
+        problem_action(tmp_path, "link_spec", problem_id, "WORKER_RESIZE", spec="OTHER", output_format="dict")
+
+    help_text = build_help_text("problem", None)
+    assert 'anchor("problem", "link_spec", "PRB-2026-0001", "EXPORT_SCALING"' in help_text
+    for field in ("problem_id=", "spec=", "recommendation_revision", "expected_revision",
+                  'stage="recommendation"', "recommendation_evidence"):
+        assert field in help_text

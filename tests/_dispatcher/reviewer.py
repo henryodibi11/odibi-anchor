@@ -11,6 +11,7 @@ def record_for(state, findings=()):
     snapshot = candidate["snapshot"]
     changed = (snapshot["changed_paths"] if candidate["kind"] == "git"
                else list(snapshot["content_changes"]) if candidate["kind"] == "databricks_git_folder"
+               else [*snapshot["data_after"], *snapshot.get("source_files", {})] if candidate["kind"] == "data"
                else list(snapshot))
     findings = [{"summary": item["summary"], "status": item["status"],
                  "reasoning": item.get("reasoning", "Observed while reading the changed files.")}

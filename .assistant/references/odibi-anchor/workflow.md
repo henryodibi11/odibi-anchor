@@ -1119,6 +1119,16 @@ lack admission evidence cannot be qualified by observing their current bytes.
 Preserve them and recover at a safe boundary; do not rewrite immutable history.
 These are bounded filesystem observations, not locks or an OS sandbox.
 
+A `data_change` plan declares `data_paths`: target-root-relative outputs, each a
+regular file or a Delta table directory, and `destination={"kind": "data_outputs"}`.
+Optional `source_paths` add report or source files. `check_plan`, `create` and
+`accept_plan` refuse a data plan without them. `accept_plan` records each output's
+before-write state (file digest, latest `_delta_log` commit version and digest, or
+absent); `implemented` records the written state, which must exist. The candidate
+holds both, so the before version is the rollback point. It identifies Delta tables
+by commit, not by reading rows; measure row counts and quality with criteria.
+`verify_delivery` re-reads the outputs in place.
+
 On takeover before a candidate, `replan` refuses changed artifact outputs left under a
 prior admission unless the caller explicitly adopts the exact observation. Inspect the
 refusal's `context.adoption`, then retry the returned operation with

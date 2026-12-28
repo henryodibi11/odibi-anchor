@@ -132,7 +132,7 @@ def _plan(value: Any, *, ready: bool = False) -> dict[str, Any]:
     # Drafts may omit fields, but a present list field must already have its accepted
     # shape; otherwise the error surfaces only later at accept_plan.
     for key in ("scope", "exclusions", "constraints", "risks", "stop_conditions",
-                "unresolved_decisions", "source_paths", "artifact_paths", "criteria"):
+                "unresolved_decisions", "source_paths", "artifact_paths", "data_paths", "criteria"):
         if key in plan and not isinstance(plan[key], list):
             raise ValueError(f"plan.{key} must be an explicit array")
     children = plan.get("required_children", [])
@@ -390,7 +390,7 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
             raise WorkflowError("rigor_downgrade", "replan cannot lower or remove the plan rigor")
         # A second draft must not erase the last accepted scope or its approval.
         if state.get("admission"):
-            result["prior_scope"] = {key: state["plan"].get(key, []) for key in ("source_paths", "artifact_paths")}
+            result["prior_scope"] = {key: state["plan"].get(key, []) for key in ("source_paths", "artifact_paths", "data_paths")}
             result["prior_scope"]["fingerprint"] = state["admission"].get("work_item_plan_approval", {}).get("fingerprint")
         result.update(phase="plan", status="active", progress="draft", plan=plan,
                       plan_sha256=digest(plan), admission=None, candidate=None, qualification=None,

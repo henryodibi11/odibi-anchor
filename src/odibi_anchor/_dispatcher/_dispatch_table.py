@@ -527,6 +527,7 @@ _EXAMPLES: dict[str, str | list[str]] = {
         'anchor("problem", "check_readiness", "PRB-2026-0001", stage="recommendation", output_format="dict")',
         'anchor("problem", "update", "PRB-2026-0001", hypothesis={"hypothesis": "Workers are undersized"}, write_version=2, expected_revision=1)',
         'anchor("problem", "resume", "PRB-2026-0001")',
+        'anchor("problem", "link_spec", "PRB-2026-0001", "EXPORT_SCALING", write_version=2, expected_revision=3, output_format="dict")',
     ],
     "work_item":    [
         'anchor("work_item", "create", title="Ship export scaling", outcome="Reduce processing delay", problem_record="PRB-2026-0001", depends_on=["WI-2026-0001"])',
@@ -764,6 +765,15 @@ _WORKFLOWS: dict[str, dict[str, str | list[str]]] = {
 }
 
 _ACTION_DETAILS: dict[str, list[str]] = {
+    "problem": [
+        '`link_spec`: link an implementation spec to the record\'s captured recommendation. '
+        'Positional: anchor("problem", "link_spec", "<problem ID>", "<spec name>", ...); or keywords '
+        'problem_id="<problem ID>", spec="<spec name>". Optional recommendation_revision (positive int, '
+        'default the record revision). With write_version=2 pass expected_revision (or expected_sha256) from '
+        '`show`. Precondition: the record passes check_readiness stage="recommendation": a nonblank '
+        'recommendation, recommendation_evidence citing existing evidence IDs (E1, E2), and uncertainty. '
+        'If not, `update` those fields first. Relinking the same spec writes nothing.',
+    ],
     "project": [
         '`status` returns `artifact_contract.artifacts`: select an entry by `path` (for example '
         '`PROJECT.md`) and use its `absolute_path` only when `path_status="available"`. '
@@ -804,7 +814,11 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         '`plan`: schema_version=1, goal, risk (low/medium/high), execution_mode. `create` and '
         '`replan` also require nonempty scope, explicit exclusions/constraints/risks/stop_conditions '
         'arrays, unresolved_decisions=[], destination, criteria and reconciliation. Declare exact source_paths '
-        'or artifact_paths for candidate collection. Optional required_children pin workflow_id '
+        'or artifact_paths for candidate collection. A data_change plan declares data_paths: '
+        'target-root-relative outputs, each a regular file or a Delta table directory (identified by its '
+        'latest _delta_log commit), with destination {"kind": "data_outputs"}; optional source_paths '
+        'add report or source file bytes. accept_plan records each output\'s before-write state '
+        '(absent allowed) and `implemented` the written state. Optional required_children pin workflow_id '
         'and plan_sha256; required children must finish before parent qualification. '
         '`check_plan` (read-only, plan only, stores nothing) returns {ready, problems} with every '
         'problem accept_plan would refuse. `create` and `replan` refuse an unready plan with the '
@@ -886,7 +900,8 @@ _ACTION_DETAILS: dict[str, list[str]] = {
         '`destination`: managed_artifacts; github_ref with repository/ref; github_release with '
         'repository/tag; pypi_release with name/version; databricks_workspace_files with host; '
         'local_git_ref with ref (fully qualified branch or tag of the target repository, for a '
-        'project with no remote; verify_delivery reads that local ref). '
+        'project with no remote; verify_delivery reads that local ref); data_outputs for a data_change '
+        'plan (verify_delivery re-reads its data_paths in place). '
         'Only supported exact candidate/readback combinations qualify; workspace FILE bytes only, '
         'not arbitrary notebooks, jobs or tables. GitHub origin must match.',
         'Recovery: block(reason=..., blocker_kind=...) preserves evidence. outcome_unknown requires '

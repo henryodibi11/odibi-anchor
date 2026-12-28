@@ -32,7 +32,7 @@ from odibi_anchor.codebase._workflow import (
 _OPERATIONS = {"managed_artifacts": "deliver_artifacts", "github_ref": "push",
                "github_release": "publish_release", "pypi_release": "publish_package",
                "databricks_workspace_files": "upload_workspace_files",
-               "local_git_ref": "update_local_ref"}
+               "local_git_ref": "update_local_ref", "data_outputs": "write_data"}
 # Exact keys per destination kind. local_git_ref is a branch or tag of the target
 # repository itself, for projects that have no remote.
 DESTINATION_KEYS = {"managed_artifacts": {"kind"},
@@ -40,7 +40,8 @@ DESTINATION_KEYS = {"managed_artifacts": {"kind"},
                     "github_release": {"kind", "repository", "tag"},
                     "pypi_release": {"kind", "name", "version"},
                     "databricks_workspace_files": {"kind", "host"},
-                    "local_git_ref": {"kind", "ref"}}
+                    "local_git_ref": {"kind", "ref"},
+                    "data_outputs": {"kind"}}
 _LIMIT = 16 * 1024 * 1024
 
 
@@ -355,6 +356,10 @@ def observe_destination(path, *, session_state, workflow_id, workspace_client=No
     if kind == "managed_artifacts" and candidate["kind"] == "managed_artifacts":
         # _fresh independently read every exact managed artifact byte and checked containment.
         observed = {"artifact_root": str(Path(session_state.artifact_root).resolve()), "files": snapshot}
+    elif kind == "data_outputs" and candidate["kind"] == "data":
+        # The outputs were written in place; _fresh re-observed each one against the qualified candidate.
+        observed = {"target_root": str(Path(session_state.target_root).resolve()),
+                    "data": snapshot["data_after"], "files": snapshot.get("source_files", {})}
     elif kind in {"github_ref", "github_release"} and candidate["kind"] == "git":
         if _git(session_state.target_root, "status", "--porcelain=v1", "--untracked-files=all"):
             raise WorkflowError("unavailable", "Git destination requires committed clean candidate")
