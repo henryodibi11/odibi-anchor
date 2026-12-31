@@ -15,7 +15,7 @@ from odibi_anchor.pytest_runner import named_environment, run_pytest
 
 def compare_baseline(root, state, criterion, environment, timeout):
     strategy = criterion["baseline"]
-    observation = state["admission"]["baseline"].get("source_observation", {})
+    observation = state.get("source_baseline") or state["admission"]["baseline"].get("source_observation", {})
     head = observation.get("head_sha")
     if state["candidate"]["kind"] != "git" or not re.fullmatch(r"[0-9a-f]{40,64}", head or ""):
         raise WorkflowError("unavailable", "baseline comparison requires an admitted clean Git commit")

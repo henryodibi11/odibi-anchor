@@ -2,6 +2,11 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.34] - 2026-12-31
+
+- A `replan` no longer drops committed source work from the candidate. A source workflow keeps its first admitted local Git baseline (`source_baseline`) across replans, so later candidates, scope checks, reviews and baseline comparisons still cover every change since that admission. Previously a fresh producer measured only from its own start, and a candidate whose work was already committed showed no changed files and could never record a review.
+- `implemented` refuses a source candidate with no changes since its baseline task, naming that task, instead of accepting a candidate that review would later reject.
+
 ## [0.4.33] - 2026-12-27
 
 - A `data_change` workflow can now reach `implemented`, review, qualify and delivery. Its plan declares `data_paths`, the target-root-relative outputs (regular files or Delta table directories), and `destination={"kind": "data_outputs"}`. Optional `source_paths` add report or source files.
