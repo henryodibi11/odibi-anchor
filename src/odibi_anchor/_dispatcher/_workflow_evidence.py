@@ -375,7 +375,8 @@ def collect_candidate(path: str | Path, *, session_state: Any,
     state = read_workflow(path, owner=workflow_owner(session_state), workflow_id=workflow_id)
     prior = state.get("candidate") or {}
     producer = prior.get("producer") or session_state.task_window_id
-    baseline_task = prior.get("baseline_task") or producer
+    carried = state.get("source_baseline") if state["plan"]["execution_mode"] == "source_change" else None
+    baseline_task = prior.get("baseline_task") or (carried or {}).get("task") or producer
     if recapture:
         if not prior:
             raise WorkflowError("missing_evidence", "candidate recapture requires a prior candidate")

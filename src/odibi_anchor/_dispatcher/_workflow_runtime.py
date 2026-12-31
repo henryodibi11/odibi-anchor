@@ -279,6 +279,16 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                     # measurement and review of the old candidate and the event chain keeps it.
                     candidate = collect_candidate(path, session_state=session_state, workflow_id=workflow_id,
                                                   recapture=recapture)
+                    snapshot = candidate["snapshot"]
+                    if candidate["kind"] in {"git", "databricks_git_folder"} and not (
+                            snapshot.get("changed_paths") or snapshot.get("content_changes")):
+                        # An empty candidate could never be reviewed, so refuse it before measurement.
+                        raise WorkflowError(
+                            "missing_evidence",
+                            "candidate has no source changes since its baseline task "
+                            f"{candidate.get('baseline_task') or candidate['producer']}; make the planned change "
+                            "under this producer. Work committed before this workflow's admission is outside it",
+                        )
                     payload = {"candidate": candidate}
                     if assignment:
                         payload["producer_principal"] = assignment.principal

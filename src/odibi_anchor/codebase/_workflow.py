@@ -392,6 +392,18 @@ def _apply(state: dict[str, Any], operation: str, payload: dict[str, Any]) -> di
         if state.get("admission"):
             result["prior_scope"] = {key: state["plan"].get(key, []) for key in ("source_paths", "artifact_paths", "data_paths")}
             result["prior_scope"]["fingerprint"] = state["admission"].get("work_item_plan_approval", {}).get("fingerprint")
+        # Committed source work survives a replan: later candidates are still measured from the
+        # first admitted local Git baseline, so the review and scope checks see every change.
+        source_baseline = state.get("source_baseline")
+        observation = ((state.get("admission") or {}).get("baseline") or {}).get("source_observation") or {}
+        if (source_baseline is None and state["plan"]["execution_mode"] == "source_change"
+                and observation.get("basis") == "unchanged_task_source"
+                and observation.get("evidence_kind", "local_git") == "local_git"):
+            source_baseline = {"task": state["admission"]["authority_ref"].removeprefix("accepted_task:"),
+                               "head_sha": observation["head_sha"]}
+        result.pop("source_baseline", None)
+        if source_baseline is not None and plan["execution_mode"] == "source_change":
+            result["source_baseline"] = source_baseline
         result.update(phase="plan", status="active", progress="draft", plan=plan,
                       plan_sha256=digest(plan), admission=None, candidate=None, qualification=None,
                       approval=None, delivery=None, verification=None, blocker=None,

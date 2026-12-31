@@ -1739,6 +1739,32 @@ def test_recaptured_candidate_still_measures_scope_from_plan_admission(source_ru
     assert anchor("workflow", output_format="dict")["state"] == before
 
 
+def test_replans_keep_committed_source_work_in_the_candidate(source_runtime):
+    anchor, target, git = source_runtime
+    base = git("rev-parse", "HEAD")
+    planned = advance(anchor, "accept_plan")
+    first = _produce_and_close(anchor, target, git, "VALUE = 2\n")
+    # Two replans, each followed by a fresh producer that starts at the already-committed head.
+    for goal in ("Make VALUE equal 2, revised", "Make VALUE equal 2, revised again"):
+        draft = advance(anchor, "replan", plan={**planned["plan"], "goal": goal}, reason="Revise the plan")
+        assert draft["source_baseline"] == {"task": first["candidate"]["producer"], "head_sha": base}
+        _fresh_producer(anchor, planned["workflow_id"])
+        advance(anchor, "accept_plan")
+    candidate = advance(anchor, "implemented")["candidate"]
+    assert candidate["baseline_task"] == first["candidate"]["producer"]
+    assert candidate["snapshot"]["changed_paths"] == ["source.py"]
+    anchor("test", target=["test_source.py"], workflow_criterion="constant", output_format="dict")
+    assert advance(anchor, "review", findings=[])["review_result"]["status"] == "satisfied"
+
+
+def test_implemented_refuses_a_candidate_without_source_changes(source_runtime):
+    anchor, _, _ = source_runtime
+    before = advance(anchor, "accept_plan")
+    with pytest.raises(RuntimeError, match="no source changes since its baseline task"):
+        advance(anchor, "implemented")
+    assert anchor("workflow", output_format="dict")["state"] == before
+
+
 def test_recapture_is_refused_while_the_candidate_producer_is_open(source_runtime, monkeypatch):
     from odibi_anchor._utils._session_state import _SESSION_STATE, reset_session_state
     from odibi_anchor.bootstrap import init

@@ -1,4 +1,4 @@
-# Set up Anchor locally (0.4.33)
+# Set up Anchor locally (0.4.34)
 
 Start with two folders. Anchor keeps its files in one and looks for projects in the other. **You choose which projects to register.**
 
@@ -17,7 +17,7 @@ Use Python 3.11 or newer and check that `git --version` works. Orientation needs
 
 ```powershell
 py -3.12 -m venv "$HOME\anchor-venv"
-& "$HOME\anchor-venv\Scripts\python.exe" -m pip install "odibi-anchor==0.4.33"
+& "$HOME\anchor-venv\Scripts\python.exe" -m pip install "odibi-anchor==0.4.34"
 $env:Path = "$HOME\anchor-venv\Scripts;$env:Path"
 anchor init
 ```
@@ -27,7 +27,7 @@ anchor init
 ```bash
 python3 -m venv "$HOME/anchor-venv"
 source "$HOME/anchor-venv/bin/activate"
-python -m pip install "odibi-anchor==0.4.33"
+python -m pip install "odibi-anchor==0.4.34"
 anchor init
 ```
 
@@ -94,7 +94,7 @@ print(register_projects("example", home=home))
 print(list_projects(home=home))
 ```
 
-For **personal Databricks**, use the [notebook prerequisites](databricks.md) with `odibi-anchor[databricks]==0.4.33`. The following alternative needs an existing Workspace projects directory containing `example`, writable Workspace paths and a new private, empty Volume visible to Python and the Files API. Use a fresh home. Replace the Volume path with yours. This path hasn't been exercised on live compute.
+For **personal Databricks**, use the [notebook prerequisites](databricks.md) with `odibi-anchor[databricks]==0.4.34`. The following alternative needs an existing Workspace projects directory containing `example`, writable Workspace paths and a new private, empty Volume visible to Python and the Files API. Use a fresh home. Replace the Volume path with yours. This path hasn't been exercised on live compute.
 
 ```python
 from odibi_anchor.onboarding import initialize
@@ -110,7 +110,7 @@ result = initialize(
 print(result["launcher"], result["projects"][0]["status"])
 ```
 
-Use the returned launcher with project ID `example` and version `0.4.33`. Look under `/Workspace/Users/<user>/`:
+Use the returned launcher with project ID `example` and version `0.4.34`. Look under `/Workspace/Users/<user>/`:
 
 - `anchor/` holds `anchor.toml`, `agent_bootstrap.py` and `instructions.md`.
 - `.assistant_instructions.md` contains the full rendered contract because Genie Code may not follow links. `.assistant/` holds the supporting resources. This guidance applies across the user workspace. Registering a project does not add another copy.
