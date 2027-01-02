@@ -688,4 +688,6 @@ def enforce_effects(action: str, effects: tuple[ActionEffect, ...], profile: Any
         if task_profile_effect_compatible(effect, profile):
             continue
         mode = profile.execution_mode
-        raise RuntimeError(f"BLOCKED: {effect} is incompatible with task execution_mode {mode!r}")
+        hint = (" To save records such as plan reviews, accept an artifact_only task, for example "
+                "mode=\"planning\"." if effect == "artifact_write" and mode == "read_only" else "")
+        raise RuntimeError(f"BLOCKED: {effect} is incompatible with task execution_mode {mode!r}.{hint}")

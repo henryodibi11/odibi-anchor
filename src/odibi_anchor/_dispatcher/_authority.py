@@ -119,17 +119,19 @@ class HostSession:
         selector = str(args[0] if args else kwargs.get("command", kwargs.get("action", ""))).strip().lower()
         mutation = bool(set(effects) - {"read", "orient"})
         required = None
-        # A workflow review needs no host role: Anchor records the method it observed and
-        # qualification compares it with the project's minimum.
-        if action == "work_item" and selector in {"review", "review_batch"}:
-            required = "reviewer"
-        elif (action in {"db_migrate", "register_tool", "save_snap", "archive", "import_md"}
+        # Reviews need no host role: Anchor records the task that wrote each review and
+        # readiness reports its observed independence; the owner decides on any shortfall.
+        # An owner_approval chat reply needs no host role either: any client may relay it, and
+        # the decision keeps its lower-assurance chat label. Memory keeps its own rule.
+        chat_approval = ((action == "work_item" and selector == "request_plan_approval")
+                         or (action == "workflow" and selector in {"request_delivery_approval", "revoke_delivery"}))
+        if (action in {"db_migrate", "register_tool", "save_snap", "archive", "import_md"}
               or kwargs.get("db_path") is not None
               or (action == "save" and kwargs.get("project") is not None)
               or (action in {"project", "config", "concurrency", "memory_hygiene"} and mutation)
               or (action == "work_item" and selector == "approve")
               or (action == "memory" and selector in {"promotion", "seed"} and mutation)
-              or kwargs.get("in_session_approval") is not None):
+              or (kwargs.get("in_session_approval") is not None and not chat_approval)):
             required = "owner"
         assignment = self.current()
         if required and self._state.terminal_status and (action != "workflow" or selector not in {

@@ -19,10 +19,16 @@ For plan approval, delivery and revocation, separate requesting a decision from 
 
 - The challenge is `APPROVE <64 lowercase hex>` (or `REVOKE <64 hex>`), the SHA-256 of the exact
   subject. It never carries a `sha256:` prefix, so every transport can match it.
+- The owner replies `approve` (or `revoke`, or `decline`), optionally followed by a note such as
+  "approve, we wrote this plan together"; the full challenge line also works. The channel binds the
+  reply to its subject: Slack reads only the owner's replies in the request's own thread, and an
+  in-session reply answers the subject shown in that turn. A reply that starts with any other word,
+  or quotes a different challenge hash, decides nothing. An in-session approval returns the owner's
+  words as `owner_reply`, and plan approval saves them.
 - With authorized Slack configuration, omit `provider` to request an authenticated response. A plain CLI or MCP client can check a `pending` request without relaying the reply. Stop on decline or expiry. The default response window is 30 minutes.
 - To avoid a remote post, specify `provider="chat_in_session"` or `provider="databricks_in_session"` without a reply. If Anchor returns `approval_required`, the client has no decision yet. A provider name, a notebook session and a copy of the challenge do not prove owner identity.
-- Only a trusted host may submit `in_session_approval` after observing the actual owner response. In-session assertions retain their lower assurance. A plain client can resume after the host records a decision in the same protected human-input store. Refresh the plan or workflow first. If still outstanding, repeat the request with the same provider, no reply and a fresh workflow request ID. Anchor checks the operation and exact subject again. A successful check can apply the approval, never the delivery itself.
-- If the host cannot verify replies and no authenticated channel is available, leave the decision outstanding. Separate machines do not share decisions automatically. Never copy the approval database between trust domains. Memory promotion and independent review retain their own role requirements.
+- Any client, including the CLI and standalone MCP servers such as Codex or Claude Code, may pass the owner's in-session reply as `in_session_approval` for plan approval, delivery approval and revocation. Pass the owner's own words only after they typed them; Anchor cannot tell a relayed reply from an invented one, so every in-session decision keeps its lower-assurance label. Use Slack when you need an authenticated decision. A client can also resume after a host records a decision in the same protected human-input store. Refresh the plan or workflow first. If still outstanding, repeat the request with the same provider, no reply and a fresh workflow request ID. Anchor checks the operation and exact subject again. A successful check can apply the approval, never the delivery itself.
+- If the host cannot verify replies and no authenticated channel is available, leave the decision outstanding. Separate machines do not share decisions automatically. Never copy the approval database between trust domains. Memory promotion retains its own exact-reply requirement.
 - A challenge is single use. The first accepted reply consumes it; Anchor closes the other
   channel (Slack gets a thread reply saying the request was answered elsewhere) and rejects
   late replies.
@@ -36,7 +42,7 @@ Interface (`odibi_anchor.owner_approval`, used by delivery, revocation and plan 
   `response_message_id`), `pending` (a Slack request is open; `channels`, `expires_at`),
   `approval_required` (no remote channel; only an in-session reply can answer), `expired` or
   `declined`. Every result carries `approval_response` and `challenge_sha256`. A reply that
-  is not the exact challenge raises `OwnerApprovalMismatch`, naming the failed checks.
+  does not approve this challenge raises `OwnerApprovalMismatch`, naming the failed checks.
 - Workflow `request_delivery_approval` and `revoke_delivery` accept `provider`,
   `in_session_approval` and `wait_seconds`. Anything but `approved` returns a
   `workflow_owner_approval` packet with `next_operation`/`available_operations`, changes
@@ -70,9 +76,21 @@ Rigor scales the ceremony:
 
 | Rigor | Plan reviews before owner approval | Delivery review |
 |---|---|---|
-| direct | 1 approving review | independent review required |
-| compact | 2 approving reviews, distinct angles | independent review required |
-| full | 4 approving reviews, distinct angles, one `adversarial` | independent review required |
+| direct | 1 independent approving review | independent review required |
+| compact | 2 independent approving reviews, distinct angles | independent review required |
+| full | 4 independent approving reviews, distinct angles, one `adversarial` | independent review required |
+
+Any task that can save records, such as a `planning` task, may review a plan; no host role is
+needed. Anchor records the task window of each plan write and each review, and `check_plan`
+labels every current review with what it observed: `host_assigned`, `separate_task` (a task that
+never wrote the plan), `self`, or `unknown` (recorded before task windows were captured). Only
+`host_assigned` and `separate_task` reviews count as independent. `separate_task` does not prove a
+different person or a fresh model context.
+
+A missing independent review is a `review_shortfall`, not a blocking problem. `request_plan_approval`
+shows the shortfall in the owner's prompt and binds it into the approval subject, so the saved
+approval says exactly what the owner accepted. Real defects still block: missing plan content, open
+blocking findings, rejecting verdicts, dependency order and an unbound specification.
 
 Documentation in a repository is a `documentation` task with `execution_mode="source_change"`
 and command or review criteria. Pipeline and configuration work (YAML, pipeline config) uses

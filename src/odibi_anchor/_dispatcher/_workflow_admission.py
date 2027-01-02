@@ -172,7 +172,7 @@ def work_item_plan_approval(state, *, session_state, linked_work_item=None, acce
     for approval in reversed(current):
         # Dependencies may be in the approved group, so this checks review freshness only;
         # dependency ordering was checked when the owner approved the group.
-        problems = _plan_readiness_problems(root, [(item_id, item)], approval["rigor"],
+        problems = _plan_readiness_problems(root, [(item_id, item)],
                                             allow_completed=not accepting, check_dependencies=False)
         ranks = {"direct": 0, "compact": 1, "full": 2}
         if ranks[approval["rigor"]] < ranks[state["plan"].get("rigor", "direct")]:

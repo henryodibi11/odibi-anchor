@@ -544,9 +544,10 @@ def test_public_pending_owner_approval_is_not_replayed_and_chat_reply_completes(
     assert anchor("workflow", output_format="dict")["state"] == qualified
     complete = {**pending["available_operations"][1]["kwargs"], "request_id": "approval-2"}
     assert complete["provider"] == "chat_in_session"
-    with pytest.raises(RuntimeError, match="host-assigned owner"):
+    # The placeholder is not an approval; the client relays the owner's words without a host role.
+    with pytest.raises(RuntimeError, match="does not match exact challenge"):
         anchor("workflow", "request_delivery_approval", **complete)
-    request.node.workflow_host.issue(role="owner", principal="UOWNER")
+    complete["in_session_approval"] = "approve"
     approved = anchor("workflow", "request_delivery_approval", **complete)
     assert approved["state"]["progress"] == "approved_for_delivery" and approved["replayed"] is False
     assert approved["state"]["approval"]["owner_assurance"] == "lower_assurance_single_user_chat_session_assertion"

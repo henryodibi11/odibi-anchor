@@ -1,12 +1,14 @@
 """One owner-approval rule for plan approval, delivery, revocation and memory promotion.
 
 The challenge is ``VERB <64 lowercase hex>``: the SHA-256 of the exact canonical subject.
+The channel binds a reply to its challenge, so the owner may reply with the verb alone
+(``approve``, optionally with a note) instead of typing the hash; see :func:`reply_verdict`.
 Channels open together and the first valid reply wins:
 
 - Slack (remote, authenticated) is posted once per challenge and polled for at most
   ``wait_seconds``; until a reply arrives the result is ``pending``.
 - In-session chat (``provider="chat_in_session"``) or Databricks in-session completes the
-  same challenge with the exact reply the owner typed, superseding an open Slack request.
+  same challenge with the reply the owner typed, superseding an open Slack request.
 - Without Slack the result is ``approval_required``. A trusted host must verify the reply.
   Plain clients can check the same decision without a reply or a local dialog.
 
@@ -18,6 +20,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -74,14 +78,56 @@ def challenge_for(subject: dict, verb: str = "APPROVE") -> tuple[str, str]:
     return hex_digest, f"{verb} {hex_digest}"
 
 
+def reply_verdict(text: str, approval_response: str) -> str | None:
+    """Read an owner reply to one challenge: ``"approve"``, ``"decline"`` or ``None``.
+
+    The channel, not the text, binds a reply to its subject: Slack reads only the owner's
+    replies in the request's own thread, and an in-session reply answers the subject shown
+    in that turn. So the owner may answer with the verb alone (``approve``, ``Approved.``),
+    optionally followed by a note, or with the full challenge line. A reply that quotes a
+    different challenge hash, or starts with any other word, decides nothing.
+    """
+    verb, hex_digest = approval_response.split(" ", 1)
+    words = text.strip().split()
+    if not words:
+        return None
+    first = words[0].lower().rstrip(".,!:;")
+    if first in {verb.lower(), verb.lower() + "d"}:
+        quoted = re.findall(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", text.lower())
+        return None if any(value != hex_digest for value in quoted) else "approve"
+    if first in {DECLINE.lower(), DECLINE.lower() + "d"}:
+        return "decline"
+    return None
+
+
+class _PlainReplies:
+    """Present each owner reply to the store as the exact challenge line or ``DECLINE``.
+
+    The store consumes a challenge by recording it verbatim, so single use and the
+    recorded-decision recheck keep working for plain replies.
+    """
+
+    def __init__(self, transport: Any, approval_response: str) -> None:
+        self._transport = transport
+        self._approval_response = approval_response
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._transport, name)
+
+    def replies(self, transport_ref: str) -> list[Any]:
+        canonical = {"approve": self._approval_response, "decline": DECLINE}
+        return [replace(reply, text=canonical.get(reply_verdict(reply.text, self._approval_response), reply.text))
+                for reply in self._transport.replies(transport_ref)]
+
+
 def _text_mismatch(received: str, approval_response: str) -> list[dict[str, Any]]:
-    if received == approval_response:
+    if reply_verdict(received, approval_response) == "approve":
         return []
     return [{
         "check": "reply_text",
-        "detail": "the reply must be exactly the challenge line, with nothing added or removed",
+        "detail": f"the reply must start with {approval_response.split()[0].lower()} "
+                  "(a note may follow) or be the challenge line",
         "received_length": len(received), "expected_length": len(approval_response),
-        "matches_after_trimming_whitespace": received.strip() == approval_response,
     }]
 
 
@@ -107,16 +153,6 @@ def _databricks_runtime() -> bool:
 
 def _in_session_channels() -> list[str]:
     return [DATABRICKS_IN_SESSION, CHAT_IN_SESSION] if _databricks_runtime() else [CHAT_IN_SESSION]
-
-
-def portable_guidance(status: str) -> str:
-    if status == "pending":
-        return "Await the authenticated owner reply on the open remote request, then check again without a chat reply."
-    if status == "approval_required":
-        return ("This client cannot verify who typed a reply. Hand the exact subject and challenge to a trusted "
-                "owner host sharing this approval store. After it records the decision, refresh state and recheck "
-                "without in_session_approval. If no trusted channel exists, leave approval pending.")
-    return f"Owner request {status}. Stop; do not retry or switch channels automatically."
 
 
 def _expires_at(record: HumanInputRequest) -> str:
@@ -165,7 +201,7 @@ def _validate(operation: str, prompt: str, provider: str | None, in_session_appr
     if provider not in (None, CHAT_IN_SESSION, DATABRICKS_IN_SESSION):
         raise ValueError("provider must be omitted, 'chat_in_session' or 'databricks_in_session'")
     if in_session_approval is not None and not isinstance(in_session_approval, str):
-        raise ValueError("in_session_approval must be the exact challenge response string")
+        raise ValueError("in_session_approval must be the owner's reply string")
     if type(wait_seconds) is not int or not 0 <= wait_seconds <= MAX_WAIT_SECONDS:
         raise ValueError(f"wait_seconds must be an integer from 0 to {MAX_WAIT_SECONDS}")
     if type(timeout_minutes) is not int or not 1 <= timeout_minutes <= MAX_TIMEOUT_MINUTES:
@@ -190,13 +226,13 @@ def request_owner_approval(
     request is open), ``approval_required`` (only an in-session reply can answer),
     ``expired`` or ``declined``. Every result carries ``approval_response`` (the exact
     challenge line) and ``challenge_sha256``. Raises :class:`OwnerApprovalMismatch` for an
-    in-session or local reply that is not the exact challenge from the owner.
+    in-session or local reply that does not approve this challenge.
     """
     _validate(operation, prompt, provider, in_session_approval, wait_seconds, timeout_minutes)
     challenge_sha256, approval_response = challenge_for(subject, verb)
     # The subject, not this text, is what the challenge binds, so a long prompt (for example
     # many open minor findings) is shortened to fit the human-input message limit.
-    reply_line = "\nReply exactly: " + approval_response
+    reply_line = f"\nReply {verb.lower()} (a note may follow) or decline. Challenge: {approval_response}"
     text = prompt.strip()
     if len(text) + len(reply_line) > human_input.MAX_MESSAGE_LENGTH:
         marker = "\n[shortened; the approval subject holds the full detail]"
@@ -218,8 +254,13 @@ def request_owner_approval(
                     "on Databricks)"
                 )
             provider = DATABRICKS_IN_SESSION
-        if in_session_approval is not None and in_session_approval != approval_response:
-            raise OwnerApprovalMismatch(approval_response, _text_mismatch(in_session_approval, approval_response))
+        owner_reply = in_session_approval
+        if owner_reply is not None:
+            mismatches = _text_mismatch(owner_reply, approval_response)
+            if mismatches:
+                raise OwnerApprovalMismatch(approval_response, mismatches)
+            # The store records the challenge line; the result keeps the owner's own words.
+            in_session_approval = approval_response
         consumed = _consumed(approval_response, operation)
         if consumed is not None:
             return _approved(consumed, base, None)
@@ -242,7 +283,8 @@ def request_owner_approval(
                 raise HumanInputError(f"In-session approval could not be recorded (status {record.status})")
             return _approved(consumed, base, None)
         _supersede(approval_response, except_request_id=record.request_id)
-        return _approved(record, base, selected.assurance)
+        approved = _approved(record, base, selected.assurance)
+        return approved if owner_reply == approval_response else {**approved, "owner_reply": owner_reply.strip()}
 
     consumed = _consumed(approval_response, operation)
     if consumed is not None:
@@ -261,7 +303,8 @@ def request_owner_approval(
             owner_id=selected.expected_owner_id, transport=selected.transport,
         )
         record = human_input.poll_human_input_request(
-            record.request_id, transport=selected.transport, wait_seconds=wait_seconds,
+            record.request_id, transport=_PlainReplies(selected.transport, approval_response),
+            wait_seconds=wait_seconds,
             accept=lambda reply: reply.text.strip() in {approval_response, DECLINE},
         )
         if record.status == "answered" and record.response == approval_response:
@@ -286,7 +329,7 @@ def request_owner_approval(
 
     try:
         record = human_input.request_human_input_record(
-            message, timeout_minutes=timeout_minutes, transport=selected.transport,
+            message, timeout_minutes=timeout_minutes, transport=_PlainReplies(selected.transport, approval_response),
             challenge=approval_response, operation=operation, owner_id=selected.expected_owner_id,
         )
     except HumanInputTimeout:

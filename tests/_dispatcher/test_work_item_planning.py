@@ -68,7 +68,7 @@ def owner(monkeypatch):
     return state
 
 
-def test_unassigned_historical_review_cannot_satisfy_plan_readiness(tmp_path):
+def test_review_without_a_recorded_task_is_not_independent(tmp_path):
     item = call(tmp_path, "create", title="Check sources", outcome="Reconcile counts")
     qualified = item["qualified_work_item_id"]
     assert call(tmp_path, "show", qualified)["work_item_id"] == item["work_item_id"]
@@ -78,9 +78,10 @@ def test_unassigned_historical_review_cannot_satisfy_plan_readiness(tmp_path):
          expected_fingerprint=item["fingerprint"])
     for rigor, count in (("direct", 1), ("compact", 2), ("full", 4)):
         result = call(tmp_path, "check_plan", qualified, rigor=rigor, readiness_version=1)
-        assert not result["approval_ready"]
+        assert result["approval_ready"] and not result["independent_review_complete"]
         assert result["required_records"]["approving_review_angles"] == count
-        assert any("found 0" in problem for problem in result["problems"])
+        assert [r["independence"] for r in result["reviews"]] == ["unknown"]
+        assert any("found 0, plus 1 self or unverified" in line for line in result["review_shortfall"])
 
 
 def test_legacy_file_without_planning_keys_parses_with_same_fingerprint(tmp_path):
@@ -178,15 +179,8 @@ def test_closed_items_refuse_update_and_review(tmp_path):
         )
 
 
-@pytest.mark.parametrize(
-    "rigor,expected",
-    [
-        ("direct", ["direct rigor needs 1"]),
-        ("compact", ["compact rigor needs 2", "found 1 (problem)"]),
-        ("full", ["full rigor needs 4", "needs an approving current adversarial review"]),
-    ],
-)
-def test_readiness_refusal_lists_every_problem_without_contacting_owner(tmp_path, owner, rigor, expected):
+@pytest.mark.parametrize("rigor", ["direct", "compact", "full"])
+def test_readiness_refusal_lists_every_problem_without_contacting_owner(tmp_path, owner, rigor):
     outside = call(tmp_path, "create", title="Outside", outcome="O")["work_item_id"]
     first = call(tmp_path, "create", title="First", outcome="O")["work_item_id"]
     second = call(tmp_path, "create", title="Second", outcome="O", depends_on=[outside])["work_item_id"]
@@ -196,8 +190,8 @@ def test_readiness_refusal_lists_every_problem_without_contacting_owner(tmp_path
     message = str(caught.value)
     assert "missing edge case" in message
     assert f"{second}: dependency {outside} is draft" in message
-    assert all(text in message for text in expected)
-    assert f"{second}: {rigor} rigor needs" in message
+    # A review shortfall is the owner's call, never a refusal reason.
+    assert "rigor asks for" not in message
     assert owner["calls"] == []
 
 
@@ -257,14 +251,13 @@ def test_approved_plan_writes_approvals_bound_to_fingerprints_and_dependencies(t
     assert call(tmp_path, "show", second)["plan_approval"]["approved"] is False
 
 
-@pytest.mark.parametrize("hosted", [True, False])
-def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, owner, hosted):
+def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, owner):
     owner["response"] = PENDING
     item_id = call(tmp_path, "create", title="T", outcome="O")["work_item_id"]
     review(tmp_path, item_id, "problem")
     path = tmp_path / "work_items" / f"{item_id}.md"
     before = path.read_bytes()
-    result = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="direct", wait_seconds=5, _hosted=hosted)
+    result = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="direct", wait_seconds=5)
     assert path.read_bytes() == before
     assert result["status"] == "pending" and result["write_performed"] is False
     assert owner["calls"][0]["wait_seconds"] == 5
@@ -272,12 +265,9 @@ def test_pending_approval_writes_nothing_and_returns_next_operations(tmp_path, o
     assert operations["check_again"] == (
         f'anchor("work_item", "request_plan_approval", work_items=["{item_id}"], rigor="direct", readiness_version=1)'
     )
-    if not hosted:
-        assert set(operations) == {"check_again"}
-        assert "authenticated owner" in result["guidance"]
-        return
     assert 'provider="chat_in_session"' in operations["complete_in_session"]
-    assert PENDING["approval_response"] in operations["complete_in_session"]
+    # The agent relays the owner's own words; the operation never carries a ready-made approval.
+    assert PENDING["approval_response"] not in operations["complete_in_session"]
 
 
 def test_spec_changed_while_owner_responds_is_not_recorded_as_approved(tmp_path, monkeypatch):
@@ -361,7 +351,7 @@ def test_legacy_finding_without_severity_remains_blocking(tmp_path):
     review(tmp_path, item_id, "problem", findings=[{"summary": "Legacy defect", "status": "open"}])
     record = call(tmp_path, "show", item_id)["record"]
     del record["reviews"][0]["findings"][0]["severity"]
-    problems = work_item_module._plan_readiness_problems(tmp_path, [(item_id, record)], "direct")
+    problems = work_item_module._plan_readiness_problems(tmp_path, [(item_id, record)])
     assert any("Legacy defect" in problem for problem in problems)
 
 
@@ -396,6 +386,43 @@ def test_real_owner_approval_completes_plan_in_session_without_a_remote_channel(
     assert approved["status"] == "approved"
     stored = call(tmp_path, "show", item_id)["record"]["plan_approvals"][0]
     assert stored["assurance"] == "lower_assurance_single_user_chat_session_assertion"
+    assert call(tmp_path, "next")["ready"][0]["plan_approval"]["approved"] is True
+
+
+def test_owner_plain_approval_accepts_a_review_shortfall_and_only_separate_tasks_count(tmp_path, monkeypatch):
+    for name in ("ANCHOR_SLACK_BOT_TOKEN", "ANCHOR_SLACK_CHANNEL_ID", "ANCHOR_SLACK_USER_ID",
+                 "CW_SLACK_BOT_TOKEN", "CW_SLACK_CHANNEL_ID", "CW_SLACK_USER_ID", "DATABRICKS_RUNTIME_VERSION"):
+        monkeypatch.delenv(name, raising=False)
+    item_id = call(tmp_path, "create", title="T", outcome="O", _task_window_id="ltw_author")["work_item_id"]
+    call(tmp_path, "update", item_id, scope="exports", _task_window_id="ltw_coauthor")
+
+    def review_from(task, angle):
+        shown = call(tmp_path, "show", item_id)
+        return call(tmp_path, "review", item_id, angle=angle, verdict="approve", findings=[], reviewer_ref=task,
+                    expected_fingerprint=shown["fingerprint"], _task_window_id=task)
+
+    review_from("ltw_coauthor", "adversarial")
+    review_from("ltw_reviewer", "problem")
+    readiness = call(tmp_path, "check_plan", item_id, rigor="compact", readiness_version=1)
+    assert [(r["angle"], r["independence"]) for r in readiness["reviews"]] == [
+        ("adversarial", "self"), ("problem", "separate_task")]
+    assert readiness["approval_ready"] and readiness["review_shortfall"] == [
+        f"{item_id}: compact rigor asks for 2 independent approving review(s) with distinct angles; "
+        "found 1 (problem), plus 1 self or unverified"]
+
+    asked = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="compact")
+    assert asked["status"] == "approval_required"
+    assert asked["subject"]["review_shortfall"] == readiness["review_shortfall"]
+    with pytest.raises(Exception, match="does not match"):
+        call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="compact",
+             provider="chat_in_session", in_session_approval="looks fine")
+    approved = call(tmp_path, "request_plan_approval", work_items=[item_id], rigor="compact",
+                    provider="chat_in_session", in_session_approval="approve, we wrote this plan together")
+
+    assert approved["status"] == "approved"
+    stored = call(tmp_path, "show", item_id)["record"]["plan_approvals"][0]
+    assert stored["review_shortfall"] == readiness["review_shortfall"]
+    assert stored["owner_reply"] == "approve, we wrote this plan together"
     assert call(tmp_path, "next")["ready"][0]["plan_approval"]["approved"] is True
 
 

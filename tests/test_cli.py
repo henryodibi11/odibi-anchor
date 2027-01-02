@@ -77,9 +77,8 @@ def test_cli_project_binding_beats_remembered_project(tmp_path, transport):
 
 
 @pytest.mark.parametrize('transport', ['batch', 'mcp'])
-def test_plain_client_rechecks_an_independent_owner_decision(tmp_path, monkeypatch, transport):
+def test_plain_client_relays_the_owner_chat_reply(tmp_path, monkeypatch, transport):
     from odibi_anchor._dispatcher._project import project_action
-    from odibi_anchor.owner_approval import request_owner_approval
     from tests._dispatcher.test_work_item_planning import call, review
 
     home, target = tmp_path / 'home', tmp_path / 'alpha'
@@ -113,17 +112,15 @@ def test_plain_client_rechecks_an_independent_owner_decision(tmp_path, monkeypat
 
     first = ask()['result']
     assert first['status'] == 'approval_required' and not first['write_performed']
-    assert [op['purpose'] for op in first['next_operations']] == ['check_again']
-    assert 'in_session_approval' not in first['next_operations'][0]['operation']
-    reply = first['owner_approval']['approval_response']
-    assert ask(in_session_approval=reply)['error']['error_code'] == 'role_required'
+    assert [op['purpose'] for op in first['next_operations']] == ['check_again', 'complete_in_session']
+    assert 'does not match' in json.dumps(ask(in_session_approval='looks fine')['error'])
     assert not call(root, 'show', item)['record']['plan_approvals']
-    # The trusted host, never the CLI/MCP client, records the independently observed reply.
-    decision = request_owner_approval(operation='work_item.plan_approval', subject=first['subject'],
-                                      prompt='Approve these counts', provider='chat_in_session', in_session_approval=reply)
-    assert ask()['result']['status'] == 'approved'
+    # A plain CLI or MCP client relays the owner's chat reply; it keeps the lower-assurance label.
+    approved = ask(in_session_approval='approve, counts look right')['result']
+    assert approved['status'] == 'approved'
     saved, = call(root, 'show', item)['record']['plan_approvals']
-    assert saved['authority_ref'] == decision['authority_ref'] and saved['assurance'] == decision['assurance']
+    assert saved['assurance'] == 'lower_assurance_single_user_chat_session_assertion'
+    assert saved['owner_reply'] == 'approve, counts look right'
 
 
 def test_direct_route_never_combines_targets_or_accepts_foreign_write(tmp_path, monkeypatch):
