@@ -32,7 +32,7 @@ WRITE_COMMANDS = frozenset({"create", "accept_plan", "implemented", "review", "q
                             "request_delivery_approval", "revoke_delivery", "verify_delivery", "block", "resume", "cancel", "replan"})
 
 
-def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None, _hosted=False,
+def workflow_action(path, *, session_state, command="status", workflow_id=None, assignment=None,
                     request_id=None, expected_generation=None, plan=None, review=None, task_window_id=None,
                     reason=None, blocker_kind=None, resolution=None, criterion_id=None,
                     timeout_minutes=None, provider=None, in_session_approval=None,
@@ -100,7 +100,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
     if provider not in (None, "chat_in_session", "databricks_in_session"):
         raise ValueError("provider must be omitted, 'chat_in_session' or 'databricks_in_session'")
     if in_session_approval is not None and (not isinstance(in_session_approval, str) or provider is None):
-        raise ValueError("in_session_approval is the exact approval_response string and requires provider")
+        raise ValueError("in_session_approval is the owner's reply (approve, or the approval_response line) and requires provider")
     if wait_seconds is not None and (type(wait_seconds) is not int or not 0 <= wait_seconds <= 120):
         raise ValueError("wait_seconds must be an integer from 0 to 120 (default 0)")
     public_request = {"command": command, "expected_generation": expected_generation,
@@ -222,7 +222,7 @@ def workflow_action(path, *, session_state, command="status", workflow_id=None, 
                                       workflow_id=workflow_id, request_id=request_id,
                                       timeout_minutes=approval_timeout, public_request=public_request,
                                       provider=provider, in_session_approval=in_session_approval,
-                                      wait_seconds=wait_seconds, hosted=_hosted)
+                                      wait_seconds=wait_seconds)
                 if state.get("kind") == "workflow_owner_approval":
                     # Not approved yet: nothing was transitioned or stored for replay.
                     return {**state, "packet_sha256": digest(state)}

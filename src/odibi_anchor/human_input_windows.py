@@ -18,7 +18,7 @@ _IDYES = 6
 _IDNO = 7
 _IDTIMEOUT = 32_000
 _MESSAGE_BOX_FLAGS = 0x00000004 | 0x00000020 | 0x00002000 | 0x00010000 | 0x00040000
-_APPROVAL_PATTERN = re.compile(r"(?:^|\n)Reply exactly: ((?:APPROVE|REVOKE) [0-9a-f]{64})$")
+_APPROVAL_PATTERN = re.compile(r"(?:^|\n)(?:Reply exactly|.*Challenge): ((?:APPROVE|REVOKE) [0-9a-f]{64})$")
 
 
 def _windows_username() -> str:

@@ -177,7 +177,7 @@ def test_review_rejects_foreign_stale_spec_dependency_and_implementation_subject
         wi(root, "review", item_id, expected_subject=current, **values)
     assert bytes_and_times(tmp_path) == before
     assert wi(root, "show", item_id)["reviews"][0]["stale"]
-    assert not wi(root, "check_plan", item_id, spec="DESIGN")["approval_ready"]
+    assert not wi(root, "check_plan", item_id, spec="DESIGN")["independent_review_complete"]
     assert recorded["review"]["reviewer_authentication"] == "host_assignment"
     dependency = wi(root, "create", title="Upstream", outcome="Saved")
     fresh = wi(root, "review_subject", item_id)["subject"]
@@ -314,7 +314,8 @@ def test_schema_and_readiness_cli_are_discoverable_pure_and_do_not_boot(tmp_path
     assert schema["problem"]["tables"]["hypotheses"][2] == "Hypothesis"
     assert cli.main(["readiness", "work_item", created["work_item_id"], "--home", str(tmp_path), "--project", "alpha"]) == 0
     readiness = json.loads(capsys.readouterr().out)["result"]
-    assert readiness["content_addressed_for_review"] and not readiness["approval_ready"]  # No review recorded.
+    # No review recorded: the owner may still approve, with the shortfall shown.
+    assert readiness["content_addressed_for_review"] and not readiness["independent_review_complete"]
     assert not readiness["semantic_certification"] and not readiness["write_performed"]
     assert bytes_and_times(tmp_path) == before
     spec(root, "create", "FUTURE", content="# Future\n## Success Criteria\n- Add future.py and pass future tests\n")

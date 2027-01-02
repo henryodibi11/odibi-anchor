@@ -100,7 +100,7 @@ def test_historical_qualification_without_producer_closure_cannot_authorize(deli
         delivery.d.prepare_delivery(delivery.db, **delivery.args)
 
 
-@pytest.mark.parametrize("overrides", [{"response": "approved"}, {"response_user_id": "other"},
+@pytest.mark.parametrize("overrides", [{"response": "looks good"}, {"response_user_id": "other"},
                                       {"transport": "forged"}, {"response_message_id": None}])
 def test_wrong_human_response_cannot_authorize(delivery, monkeypatch, overrides):
     with pytest.raises(delivery.d.WorkflowError, match="exact challenge and owner"):
@@ -161,7 +161,7 @@ def test_real_delivery_and_revoke_challenges_match_the_windows_transport(deliver
 
 
 @pytest.mark.parametrize('revoke', [False, True])
-def test_plain_workflow_waits_for_the_exact_host_decision(delivery, revoke):
+def test_workflow_waits_then_accepts_a_decision_recorded_elsewhere(delivery, revoke):
     from odibi_anchor.owner_approval import request_owner_approval
 
     if revoke:
@@ -169,16 +169,17 @@ def test_plain_workflow_waits_for_the_exact_host_decision(delivery, revoke):
     prepare = delivery.d.prepare_revocation if revoke else delivery.d.prepare_delivery
     request = delivery.d.request_delivery_revocation if revoke else delivery.d.request_delivery_approval
     prepared = prepare(delivery.db, **delivery.args)
-    waiting = request(delivery.db, **delivery.args, hosted=False, request_id='ask', provider='databricks_in_session')
-    assert waiting['next_operation']['status'] == 'external_required'
+    waiting = request(delivery.db, **delivery.args, request_id='ask', provider='databricks_in_session')
     assert not waiting['state_changed'] and prepare(delivery.db, **delivery.args) == prepared
-    check, = waiting['available_operations']
-    assert check['kwargs']['provider'] == 'databricks_in_session' and 'in_session_approval' not in check['kwargs']
+    complete, = waiting['available_operations']
+    # Any client may relay the owner's reply; the operation never carries a ready-made approval.
+    assert complete['kwargs']['provider'] == 'databricks_in_session'
+    assert complete['kwargs']['in_session_approval'] == "<the owner's reply>"
     decision = request_owner_approval(operation='revoke_delivery' if revoke else 'request_delivery_approval',
                                       subject=prepared['subject'], verb='REVOKE' if revoke else 'APPROVE',
                                       prompt='Review exact candidate', provider='chat_in_session',
                                       in_session_approval=prepared['approval_response'])
-    state = request(delivery.db, **delivery.args, hosted=False, request_id='recheck', provider=check['kwargs']['provider'])
+    state = request(delivery.db, **delivery.args, request_id='recheck', provider='databricks_in_session')
     assert state['progress'] == ('qualified' if revoke else 'approved_for_delivery')
     if not revoke:
         assert state['approval']['authority_ref'] == decision['authority_ref']
@@ -211,7 +212,7 @@ def test_chat_in_session_reply_completes_delivery_with_lower_assurance(delivery,
     with pytest.raises(delivery.d.WorkflowError, match="exact challenge and owner") as mismatch:
         delivery.d.request_delivery_approval(
             delivery.db, **delivery.args, request_id="approve", provider="chat_in_session",
-            in_session_approval="APPROVE sha256:" + prepared["approval_response"].split()[1],
+            in_session_approval="approve sha256:" + "f" * 64,
         )
     assert mismatch.value.error_code == "delivery_approval_mismatch"
 
@@ -239,7 +240,7 @@ def test_slack_pending_changes_nothing_then_chat_supersedes_it(delivery, monkeyp
     assert pending["kind"] == "workflow_owner_approval" and pending["status"] == "pending"
     assert pending["state_changed"] is False and pending["channels"] == ["slack", "chat_in_session"]
     assert [op["kwargs"].get("provider") for op in pending["available_operations"]] == [None, "chat_in_session"]
-    assert pending["available_operations"][1]["kwargs"]["in_session_approval"] == pending["approval_response"]
+    assert pending["available_operations"][1]["kwargs"]["in_session_approval"] == "<the owner's reply>"
     retained = delivery.w.read_workflow(delivery.db, owner=delivery.workflow["owner"],
                                         workflow_id=delivery.workflow["workflow_id"])
     assert retained["progress"] == "qualified" and retained["generation"] == pending["generation"]

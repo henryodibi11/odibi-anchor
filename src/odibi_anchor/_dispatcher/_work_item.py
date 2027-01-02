@@ -599,7 +599,6 @@ def work_item_action(
     renderer: Callable[[str, dict[str, Any]], str] | None = None,
     _task_window_id: str | None = None,
     _assignment: Any = None,
-    _hosted: bool = False,
     expected_sha256: str | None = None,
     expected_revision: int | None = None,
     write_version: int = 1,
@@ -661,14 +660,15 @@ def work_item_action(
     elif command == "request_plan_approval":
         if item_id:
             raise ValueError("request_plan_approval takes work_items=[...], not a work item ID")
-        result = _request_plan_approval(artifact_root, changes, hosted=_hosted, expected_sha256=expected_sha256,
+        result = _request_plan_approval(artifact_root, changes, expected_sha256=expected_sha256,
                                         expected_revision=expected_revision, allow_destructive=allow_destructive)
     elif command == "review_batch":
         if item_id:
             raise ValueError("review_batch takes reviews=[{work_item_id, ...}], not a work item ID")
         if write_version != 2 or expected_sha256 is not None or expected_revision is not None:
             raise ValueError("review_batch requires write_version=2 and binds each item through its expected_subject")
-        result = _review_batch(artifact_root, changes, allow_destructive=allow_destructive, assignment=_assignment)
+        result = _review_batch(artifact_root, changes, allow_destructive=allow_destructive, assignment=_assignment,
+                               task_window_id=_task_window_id)
     elif command == "check_plan" and item_id is None:
         result = _check_plan(artifact_root, changes)
     elif command == "create":
@@ -697,7 +697,8 @@ def work_item_action(
                     "approvals": [],
                     "provider_bindings": [],
                     "publication_receipts": [],
-                    "revisions": [{"revision": 1, "time": now, "change": "Work item created"}],
+                    "revisions": [{"revision": 1, "time": now, "change": "Work item created",
+                                   **({"author_task_window_id": _task_window_id} if _task_window_id else {})}],
                     "reviews": [],
                     "plan_approvals": [],
                 }
@@ -764,7 +765,8 @@ def work_item_action(
             else:
                 if material_changed and candidate["provider_bindings"]:
                     candidate["status"] = "changes_pending"
-                _revise(candidate, str(changes.get("change_note", "Work item updated")))
+                _revise(candidate, str(changes.get("change_note", "Work item updated")),
+                        author_task_window_id=_task_window_id)
                 _write(path, candidate, expected_sha256=before["content_sha256"])
                 result = _context(candidate, path, updated=True, write_performed=True)
         elif command == "preview":
@@ -813,7 +815,8 @@ def work_item_action(
                 candidate, path, approval=approval, approval_id=approval["approval_id"], write_performed=True
             )
         elif command == "review":
-            result = _review(record, path, changes, expected_sha256=before["content_sha256"], assignment=_assignment)
+            result = _review(record, path, changes, expected_sha256=before["content_sha256"], assignment=_assignment,
+                             task_window_id=_task_window_id)
         elif command == "amend":
             result = _amend(record, path, Path(artifact_root), changes, task_window_id=_task_window_id,
                             expected_sha256=before["content_sha256"])
@@ -932,10 +935,12 @@ def _reopening_triggers(value: Any) -> list[dict[str, Any]]:
     return result
 
 
-def _revise(record: dict[str, Any], change: str) -> None:
+def _revise(record: dict[str, Any], change: str, *, author_task_window_id: str | None = None) -> None:
+    """Append a revision; a plan-content write names the accepted task that authored it."""
     record["revision"] = int(record["revision"]) + 1
     record["updated_at"] = _now()
-    record["revisions"].append({"revision": record["revision"], "time": record["updated_at"], "change": change})
+    record["revisions"].append({"revision": record["revision"], "time": record["updated_at"], "change": change,
+                                **({"author_task_window_id": author_task_window_id} if author_task_window_id else {})})
 
 
 def _record_publish(record: dict[str, Any], path: Path, values: dict[str, Any], *, expected_sha256: str) -> dict[str, Any]:
@@ -1052,8 +1057,9 @@ def _findings(value: Any) -> list[dict[str, str]]:
 
 
 def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expected_sha256: str,
-            assignment=None) -> dict[str, Any]:
-    review = _validated_review(record, path, values, expected_sha256=expected_sha256, assignment=assignment)
+            assignment=None, task_window_id: str | None = None) -> dict[str, Any]:
+    review = _validated_review(record, path, values, expected_sha256=expected_sha256, assignment=assignment,
+                               task_window_id=task_window_id)
     candidate = deepcopy(record)
     candidate["reviews"].append(review)
     _revise(candidate, f"Review recorded: {review['angle']} {review['verdict']}")
@@ -1062,7 +1068,7 @@ def _review(record: dict[str, Any], path: Path, values: dict[str, Any], *, expec
 
 
 def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any], *,
-                      expected_sha256: str, assignment=None) -> dict[str, Any]:
+                      expected_sha256: str, assignment=None, task_window_id: str | None = None) -> dict[str, Any]:
     """Validate one plan review against the item's current subject and build its record."""
     _reject_unknown(values, {"angle", "verdict", "findings", "reviewer_ref", "expected_fingerprint",
                              "subject_type", "expected_subject"}, "review")
@@ -1099,6 +1105,7 @@ def _validated_review(record: dict[str, Any], path: Path, values: dict[str, Any]
         "subject": subject,
         "reviewer_authentication": "host_assignment" if assignment else "none",
         **(assignment.provenance() if assignment else {}),
+        **({"task_window_id": task_window_id} if task_window_id else {}),
         "recorded_at": _now(),
     }
 
@@ -1118,7 +1125,7 @@ def _same_review(saved: dict[str, Any], review: dict[str, Any]) -> bool:
 
 
 def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_destructive: bool,
-                  assignment=None) -> dict[str, Any]:
+                  assignment=None, task_window_id: str | None = None) -> dict[str, Any]:
     """Record several completed, subject-bound plan reviews in one call.
 
     Every entry is validated against its item's current subject before any file is
@@ -1168,7 +1175,7 @@ def _review_batch(artifact_root: str | Path, values: dict[str, Any], *, allow_de
             fields = {k: v for k, v in entry.items() if k != "work_item_id"}
             # The single-review validator, without its write: identical checks and record shape.
             review = _validated_review(plan["record"], plan["path"], fields, expected_sha256=plan["sha256"],
-                                       assignment=assignment)
+                                       assignment=assignment, task_window_id=task_window_id)
             prepared.append({"index": index, "work_item_id": item_id, "review": review})
         except (ValueError, OSError) as exc:
             problems.append(f"reviews[{index}]: {exc}")
@@ -1304,7 +1311,8 @@ def _amend(
         "fields": fields, "reason": json.loads(encoded), "task_window_id": task_window_id,
         "fingerprint_before": before, "fingerprint_after": after, "invalidated": invalidated,
     }
-    _revise(candidate, f"Metadata amended after {record['status']}: " + ", ".join(fields))
+    _revise(candidate, f"Metadata amended after {record['status']}: " + ", ".join(fields),
+            author_task_window_id=task_window_id)
     candidate["revisions"][-1]["amendment"] = amendment
     _write(path, candidate, expected_sha256=expected_sha256)
     return _context(candidate, path, amended=True, amendment=amendment, write_performed=True)
@@ -1348,13 +1356,12 @@ def _next(directory: Path) -> dict[str, Any]:
 
 
 def _plan_readiness_problems(
-    artifact_root: str | Path, items: list[tuple[str, dict[str, Any] | None]], rigor: str,
+    artifact_root: str | Path, items: list[tuple[str, dict[str, Any] | None]],
     *, allow_completed: bool = False,
     check_dependencies: bool = True,
 ) -> list[str]:
     problems: list[str] = []
     position = {work_item_id: index for index, (work_item_id, _) in enumerate(items)}
-    required, adversarial = _PLAN_RIGOR[rigor]
     for work_item_id, record in items:
         if record is None:
             problems.append(f"{work_item_id}: work item does not exist")
@@ -1395,18 +1402,66 @@ def _plan_readiness_problems(
                     f"{work_item_id}: {label} verdict is {review.get('verdict')} "
                     "with no later approving review from the same angle"
                 )
-        angles = {review.get("angle") for review in current if review.get("verdict") == "approve"
-                  and review.get("reviewer_authentication") == "host_assignment" and review.get("assignment_id")}
+    return problems
+
+
+_INDEPENDENT = frozenset({"host_assigned", "separate_task"})
+
+
+def _review_independence(review: dict[str, Any], authors: set[str]) -> str:
+    """What Anchor observed about who reviewed, never what the reviewer claimed.
+
+    ``separate_task`` means an accepted task that never wrote this plan; it is not proof
+    of a different person or a fresh model context. ``unknown`` covers reviews or plans
+    recorded before Anchor captured task windows.
+    """
+    if review.get("reviewer_authentication") == "host_assignment" and review.get("assignment_id"):
+        return "host_assigned"
+    task = review.get("task_window_id")
+    if not task or not authors:
+        return "unknown"
+    return "self" if task in authors else "separate_task"
+
+
+def _review_coverage(
+    artifact_root: str | Path, items: list[tuple[str, dict[str, Any] | None]], rigor: str,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Current reviews with their observed independence, and what the rigor still lacks.
+
+    A shortfall never blocks plan approval: the owner sees it and decides.
+    """
+    required, adversarial = _PLAN_RIGOR[rigor]
+    coverage: list[dict[str, Any]] = []
+    shortfall: list[str] = []
+    for work_item_id, record in items:
+        if record is None:
+            continue
+        authors = {r["author_task_window_id"] for r in record["revisions"] if r.get("author_task_window_id")}
+        current = [review for review in record["reviews"]
+                   if _review_current(review, record, _path(artifact_root, work_item_id))]
+        angles: set[str] = set()
+        others = 0
+        for review in current:
+            independence = _review_independence(review, authors)
+            coverage.append({"work_item_id": work_item_id, "review_id": review.get("review_id"),
+                             "angle": review.get("angle"), "verdict": review.get("verdict"),
+                             "independence": independence})
+            if review.get("verdict") == "approve":
+                if independence in _INDEPENDENT:
+                    angles.add(review.get("angle"))
+                else:
+                    others += 1
         if len(angles) < required:
             stale = len(record["reviews"]) - len(current)
-            problems.append(
-                f"{work_item_id}: {rigor} rigor needs {required} approving current review(s) with distinct "
+            shortfall.append(
+                f"{work_item_id}: {rigor} rigor asks for {required} independent approving review(s) with distinct "
                 f"angles; found {len(angles)}" + (f" ({', '.join(sorted(angles))})" if angles else "")
+                + (f", plus {others} self or unverified" if others else "")
                 + (f"; {stale} stale review(s) ignored" if stale else "")
             )
         if adversarial and "adversarial" not in angles:
-            problems.append(f"{work_item_id}: {rigor} rigor needs an approving current adversarial review")
-    return problems
+            shortfall.append(f"{work_item_id}: {rigor} rigor asks for an independent approving adversarial review")
+    return coverage, shortfall
 
 
 def _plan_content(record: dict[str, Any]) -> dict[str, Any]:
@@ -1470,7 +1525,8 @@ def _check_plan(artifact_root: str | Path, values: dict[str, Any]) -> dict[str, 
             items.append((item_id, _parse(path, text=data.decode("utf-8").replace("\r\n", "\n"))))
         else:
             items.append((item_id, None))
-    problems = _plan_readiness_problems(artifact_root, items, rigor)
+    problems = _plan_readiness_problems(artifact_root, items)
+    coverage, shortfall = _review_coverage(artifact_root, items, rigor)
     content = {item_id: _plan_content(record) for item_id, record in items if record is not None}
     if version == 2:
         for item_id, addressing in content.items():
@@ -1502,17 +1558,20 @@ def _check_plan(artifact_root: str | Path, values: dict[str, Any]) -> dict[str, 
     return {"kind": "work_item_plan_readiness", "readiness_version": version,
             "required_records": {"approving_review_angles": _PLAN_RIGOR[rigor][0],
                                  "adversarial_review": _PLAN_RIGOR[rigor][1],
-                                 "reviewer_authentication": "host_assignment", "owner_receipt_for_approval": True},
+                                 "independent_review": sorted(_INDEPENDENT), "owner_receipt_for_approval": True},
             "schema_valid": len(content) == len(ids), "rigor": rigor, "content": content, "subjects": subjects,
             "spec": spec, "approval_ready": not problems, "problems": problems,
+            "reviews": coverage, "review_shortfall": shortfall, "independent_review_complete": not shortfall,
             "content_addressed_for_review": len(content) == len(ids) and all(x["content_addressed_for_review"] for x in content.values()),
             "execution_admissible": False, "execution_reason": "Workflow admission checks candidate, policy and owner approval separately.",
             "semantic_certification": False, "write_performed": False,
-            "limitations": ["Review sufficiency counts angles, not authenticated people."]
+            "limitations": ["Review sufficiency counts angles, not authenticated people.",
+                            "separate_task means a task that never wrote the plan, not a fresh model context.",
+                            "A review shortfall does not block approval; the owner approves with it shown."]
                             + (["Legacy readiness does not require addressed plan content."] if version == 1 else [])}
 
 
-def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *, hosted: bool, expected_sha256: str | None = None,
+def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *, expected_sha256: str | None = None,
                            expected_revision: int | None = None, allow_destructive: bool = False) -> dict[str, Any]:
     from odibi_anchor._dispatcher._artifact_observation import check_expected
 
@@ -1571,6 +1630,8 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
         "spec": spec,
         "open_minor_findings": open_minor_findings,
         "review_subjects": readiness["subjects"],
+        # Bound into the hash only when present, so a fully reviewed plan keeps its challenge.
+        **({"review_shortfall": readiness["review_shortfall"]} if readiness["review_shortfall"] else {}),
         "work_items": [
             {"work_item_id": work_item_id, "fingerprint": _fingerprint(record), "depends_on": list(record["depends_on"])}
             for work_item_id, record in items
@@ -1586,6 +1647,9 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
         f"Approve the plan of {len(ids)} work item(s) ({', '.join(s['qualified_work_item_id'] for s in readiness['subjects'])}) at {rigor} rigor"
         + (f" with spec {spec['name']}" if spec else "") + "."
     )
+    if readiness["review_shortfall"]:
+        prompt += "\nReview shortfall (your approval accepts it):\n" + "\n".join(
+            f"- {line}" for line in readiness["review_shortfall"])
     if open_minor_findings:
         prompt += "\nOpen minor findings (nonblocking):\n" + "\n".join(
             f"- {finding['work_item_id']} / {finding['review_id']}: {finding['summary']}"
@@ -1618,23 +1682,12 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
             + (f', expected_revision={expected_revision}' if expected_revision is not None else "")
             + (f', spec="{spec["name"]}"' if spec else "")
         )
-        if not hosted:
-            from odibi_anchor.owner_approval import portable_guidance
-
-            result["guidance"] = portable_guidance(status)
-            if status == "approval_required":
-                provider = values.get("provider") or outcome["channels"][0]
-                call += f', provider="{provider}"'
-            if status in ("pending", "approval_required"):
-                result["next_operations"] = [{"purpose": "check_again", "operation": call + ")"}]
-            return result
-        reply = outcome.get("approval_response") or f"APPROVE {outcome.get('challenge_sha256', '')}"
         result["next_operations"] = [
             {"purpose": "check_again", "operation": call + ")"},
             {
                 "purpose": "complete_in_session",
-                "operation": call + f', provider="chat_in_session", in_session_approval={json.dumps(reply)})',
-                "note": "only after the owner typed exactly this reply in the session",
+                "operation": call + ', provider="chat_in_session", in_session_approval="<the owner\'s reply>")',
+                "note": "only after the owner typed approve (a note may follow) in this session; pass their words",
             },
         ]
         return result
@@ -1678,6 +1731,8 @@ def _request_plan_approval(artifact_root: str | Path, values: dict[str, Any], *,
             "assurance": outcome.get("assurance"),
             "authority_ref": outcome.get("authority_ref"),
             "approved_at": approved_at,
+            **({"review_shortfall": subject["review_shortfall"]} if "review_shortfall" in subject else {}),
+            **({"owner_reply": outcome["owner_reply"]} if outcome.get("owner_reply") else {}),
         }
         candidate = deepcopy(record)
         candidate["plan_approvals"].append(approval)

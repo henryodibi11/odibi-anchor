@@ -86,14 +86,22 @@ def test_challenge_is_bare_lowercase_hex_of_the_canonical_subject():
         owner_approval.challenge_for(SUBJECT, "DELETE")
 
 
-def test_chat_in_session_approval_is_exact_lower_assurance_and_single_use(slack):
+@pytest.mark.parametrize("reply", [
+    "looks good", "ok", "don't approve", "approve? not yet", "revoke", "APPROVE " + "f" * 64,
+    "approve sha256:" + "f" * 64, "",
+])
+def test_a_reply_that_does_not_approve_this_challenge_is_refused(slack, reply):
+    with pytest.raises(owner_approval.OwnerApprovalMismatch):
+        request(provider="chat_in_session", in_session_approval=reply)
+    assert request(provider="chat_in_session")["status"] == "approval_required"
+
+
+def test_chat_in_session_plain_approval_is_lower_assurance_keeps_the_note_and_is_single_use(slack):
     response = owner_approval.challenge_for(SUBJECT)[1]
-    with pytest.raises(owner_approval.OwnerApprovalMismatch) as mismatch:
-        request(provider="chat_in_session", in_session_approval=response + "\n")
-    assert mismatch.value.mismatches[0]["matches_after_trimming_whitespace"] is True
 
-    approved = request(provider="chat_in_session", in_session_approval=response)
+    approved = request(provider="chat_in_session", in_session_approval="Approved. We wrote this plan together.\n")
 
+    assert approved.pop("owner_reply") == "Approved. We wrote this plan together."
     assert approved["status"] == "approved"
     assert approved["approval_response"] == response
     assert approved["owner"] == "single-user-chat-session"
@@ -129,7 +137,7 @@ def test_long_prompt_is_shortened_so_approval_still_records(slack):
     message = slack.delivered[-1].message
     assert len(message) <= human_input.MAX_MESSAGE_LENGTH
     assert message.startswith("Approve the plan.")
-    assert message.endswith("Reply exactly: " + owner_approval.challenge_for(other)[1])
+    assert message.endswith("Challenge: " + owner_approval.challenge_for(other)[1])
 
 
 def test_slack_pending_is_idempotent_then_chat_supersedes_and_late_slack_reply_is_ignored(slack):
@@ -143,8 +151,10 @@ def test_slack_pending_is_idempotent_then_chat_supersedes_and_late_slack_reply_i
     assert first["request_id"] == second["request_id"]
     assert first["expires_at"]
     assert len(slack.delivered) == 1
-    assert slack.delivered[0].message.endswith("\nReply exactly: " + response)
-    slack.thread = [owner_reply("looks fine"), owner_reply(response, user="USOMEONE", message_id="C123:3.0")]
+    assert slack.delivered[0].message.endswith(
+        "\nReply approve (a note may follow) or decline. Challenge: " + response)
+    slack.thread = [owner_reply("looks fine"), owner_reply("approve " + "f" * 64, message_id="C123:4.0"),
+                    owner_reply("approve", user="USOMEONE", message_id="C123:3.0")]
     assert request()["status"] == "pending"
 
     approved = request(provider="chat_in_session", in_session_approval=response)
@@ -158,7 +168,10 @@ def test_slack_pending_is_idempotent_then_chat_supersedes_and_late_slack_reply_i
     assert len(slack.delivered) == 1
 
 
-@pytest.mark.parametrize(("text", "status"), [("  {response}\n", "approved"), ("DECLINE", "declined")])
+@pytest.mark.parametrize(("text", "status"), [
+    ("  {response}\n", "approved"), ("approve", "approved"), ("Approved, thanks", "approved"),
+    ("DECLINE", "declined"), ("decline", "declined"),
+])
 def test_first_valid_slack_reply_decides(slack, text, status):
     response = owner_approval.challenge_for(SUBJECT)[1]
     slack.thread = [owner_reply(text.format(response=response))]

@@ -39,7 +39,7 @@ def test_exact_reply_from_the_owner_is_accepted():
 
 def test_rejected_approval_names_each_failed_check_without_echoing_the_reply():
     with pytest.raises(WorkflowError) as raised:
-        _check(_reply(CHALLENGE + " ", user="U-SOMEONE-ELSE"))
+        _check(_reply("ship it now", user="U-SOMEONE-ELSE"))
 
     error = raised.value
     assert str(error).startswith("human response does not match exact challenge and owner")
@@ -47,8 +47,7 @@ def test_rejected_approval_names_each_failed_check_without_echoing_the_reply():
     assert error.error_code == "delivery_approval_mismatch"  # type: ignore[attr-defined]
     mismatches = {item["check"]: item for item in error.context["mismatches"]}  # type: ignore[attr-defined]
     assert set(mismatches) == {"reply_text", "owner"}
-    assert mismatches["reply_text"]["matches_after_trimming_whitespace"] is True
-    assert CHALLENGE + " " not in repr(error.context)  # type: ignore[attr-defined]
+    assert "ship it now" not in repr(error.context)  # type: ignore[attr-defined]
     assert error.next_operation["requires_owner"] is True  # type: ignore[attr-defined]
 
 

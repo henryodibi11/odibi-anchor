@@ -149,7 +149,7 @@ class SlackHumanInputTransport:
         self._validate_channel()
         deadline = datetime.fromtimestamp(human_request.deadline_at, UTC).isoformat()
         instruction = (
-            "Reply in this message's thread with exactly the challenge line, or DECLINE. "
+            "Reply in this message's thread with approve (a note may follow) or decline. "
             "The first valid reply from the configured user, here or in the agent session, wins."
             if human_request.challenge else
             "Reply in this message's thread. The first reply from the configured user wins."

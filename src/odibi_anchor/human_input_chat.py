@@ -12,7 +12,7 @@ from odibi_anchor.human_input import (
     HumanInputRequest,
 )
 
-_CHALLENGE_PATTERN = re.compile(r"(?:^|\n)Reply exactly: ((?:APPROVE|REVOKE) [0-9a-f]{64})$")
+_CHALLENGE_PATTERN = re.compile(r"(?:^|\n)(?:Reply exactly|.*Challenge): ((?:APPROVE|REVOKE) [0-9a-f]{64})$")
 
 
 class ChatInSessionOwnerTransport:

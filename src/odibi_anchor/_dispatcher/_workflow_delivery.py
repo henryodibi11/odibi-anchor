@@ -161,7 +161,7 @@ def _approval_mismatch(mismatches, expected, *, operation, workflow_id, generati
     return attach_recovery(WorkflowError(
         "authority_required",
         f"human response does not match exact challenge and owner (failed: {summary}). Nothing was "
-        f"approved. Request again and reply exactly: {expected}",
+        f"approved. Request again; the owner replies {expected.split()[0].lower()} or {expected}",
     ), error_code="delivery_approval_mismatch", context={
         "operation": operation, "workflow_id": workflow_id, "generation": generation,
         "expected_response": expected, "mismatches": mismatches,
@@ -175,7 +175,7 @@ def _approval_mismatch(mismatches, expected, *, operation, workflow_id, generati
     )])
 
 
-def _owner_wait(result, *, operation, workflow_id, generation, hosted):
+def _owner_wait(result, *, operation, workflow_id, generation):
     """Report an unanswered owner request as a normal result; nothing was transitioned."""
     from odibi_anchor._recovery import dispatcher_operation
 
@@ -187,19 +187,6 @@ def _owner_wait(result, *, operation, workflow_id, generation, hosted):
     packet = {"kind": "workflow_owner_approval", "schema_version": 1, "authority": "projection",
               "command": operation, "workflow_id": workflow_id, "generation": generation, **result,
               "state_changed": False, "destination_mutation_performed": False}
-    if not hosted:
-        from odibi_anchor.owner_approval import portable_guidance
-
-        guidance = portable_guidance(status)
-        if status == "approval_required":
-            # A local recheck must not open a remote request if configuration changes.
-            request["provider"] = provider
-        check = dispatcher_operation("workflow", operation, kwargs=request, reason=guidance,
-                                     requires_owner=status != "pending")
-        handoff = {"status": "external_required", "kind": "owner_approval",
-                   "requires_owner": True, "reason": guidance}
-        return {**packet, "guidance": guidance, "next_operation": check if status == "pending" else handoff,
-                "available_operations": [check] if status in ("pending", "approval_required") else []}
     check = dispatcher_operation(
         "workflow", operation, kwargs=request,
         reason=("check whether the owner replied; the open request is reused, never posted twice"
@@ -209,16 +196,17 @@ def _owner_wait(result, *, operation, workflow_id, generation, hosted):
     )
     complete = dispatcher_operation(
         "workflow", operation, kwargs={**request, "provider": provider,
-                                       "in_session_approval": result["approval_response"]},
-        reason="complete only after the owner personally typed exactly approval_response in this session",
+                                       "in_session_approval": "<the owner's reply>"},
+        reason="complete only after the owner typed approve (a note may follow) in this session; "
+               "pass their words",
         requires_owner=True, retry_safety="single_use_challenge",
     )
     operations = {"pending": [check, complete], "approval_required": [complete],
                   "expired": [check, complete], "declined": [check]}[status]
     guidance = {
         "pending": "The owner has not replied yet. Check again, or complete with the owner's in-session reply.",
-        "approval_required": "No remote owner channel is configured. Show approval_response; the owner "
-                             "must type it exactly in this session.",
+        "approval_required": "No remote owner channel is configured. Show the request; the owner replies "
+                             "approve in this session.",
         "expired": "The owner request expired without a reply. Stop and report that approval is waiting.",
         "declined": "The owner declined this exact request. Nothing was approved.",
     }[status]
@@ -228,7 +216,7 @@ def _owner_wait(result, *, operation, workflow_id, generation, hosted):
 
 def _owner_transition(path, prepare, *, operation, transition, verb, intro, session_state, workflow_id,
                       request_id, timeout_minutes, public_request, provider, in_session_approval,
-                      wait_seconds, hosted):
+                      wait_seconds):
     """Ask the owner through owner_approval; only an approved exact reply transitions."""
     from odibi_anchor.owner_approval import DEFAULT_WAIT_SECONDS, OwnerApprovalMismatch, request_owner_approval
 
@@ -246,7 +234,7 @@ def _owner_transition(path, prepare, *, operation, transition, verb, intro, sess
     if result["approval_response"] != prepared["approval_response"]:
         raise WorkflowError("authority_required", "owner challenge differs from the prepared challenge")
     if result["status"] != "approved":
-        return _owner_wait(result, operation=operation, workflow_id=workflow_id, hosted=hosted,
+        return _owner_wait(result, operation=operation, workflow_id=workflow_id,
                            generation=subject["generation"])
     if prepare(path, session_state=session_state, workflow_id=workflow_id) != prepared:
         raise WorkflowError("stale_evidence", f"{_STALE[operation]} changed during human approval")
@@ -287,7 +275,7 @@ def prepare_delivery(path, *, session_state, workflow_id):
 
 def request_delivery_approval(path, *, session_state, workflow_id, request_id, timeout_minutes=30,
                               public_request=None, provider=None, in_session_approval=None,
-                              wait_seconds=None, hosted=True):
+                              wait_seconds=None):
     """Ask the owner to approve the exact candidate and destination, then CAS.
 
     Only an approved reply transitions. A pending, approval_required, expired or declined
@@ -299,7 +287,7 @@ def request_delivery_approval(path, *, session_state, workflow_id, request_id, t
                                "separation does not authenticate a different reviewer."),
         session_state=session_state, workflow_id=workflow_id, request_id=request_id,
         timeout_minutes=timeout_minutes, public_request=public_request, provider=provider,
-        in_session_approval=in_session_approval, wait_seconds=wait_seconds, hosted=hosted,
+        in_session_approval=in_session_approval, wait_seconds=wait_seconds,
     )
 
 
@@ -323,7 +311,7 @@ def prepare_revocation(path, *, session_state, workflow_id):
 
 def request_delivery_revocation(path, *, session_state, workflow_id, request_id,
                                 timeout_minutes=30, public_request=None, provider=None,
-                                in_session_approval=None, wait_seconds=None, hosted=True):
+                                in_session_approval=None, wait_seconds=None):
     """Withdraw only the exact retained grant confirmed by the owner; same rules as approval."""
     return _owner_transition(
         path, prepare_revocation, operation="revoke_delivery", transition="revoke_delivery",
@@ -331,7 +319,7 @@ def request_delivery_revocation(path, *, session_state, workflow_id, request_id,
                               "destination or prove that an external operation did not occur."),
         session_state=session_state, workflow_id=workflow_id, request_id=request_id,
         timeout_minutes=timeout_minutes, public_request=public_request, provider=provider,
-        in_session_approval=in_session_approval, wait_seconds=wait_seconds, hosted=hosted,
+        in_session_approval=in_session_approval, wait_seconds=wait_seconds,
     )
 
 

@@ -2,6 +2,15 @@
 
 All notable changes to Odibi Anchor are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.35] - 2027-01-02
+
+- The owner can approve with a plain `approve` (or `decline`), optionally followed by a note, in Slack or in the session. Typing the 64-character challenge is no longer required; the channel binds the reply to its subject, and a reply quoting a different challenge hash is refused. Memory promotion and dirty adoption still require the exact challenge.
+- Any task that can save records, such as a `planning` task, can review a work-item plan without a host-assigned reviewer role. Standalone MCP clients such as Codex and Claude Code can now record reviews that count ([#128](https://github.com/henryodibi11/odibi-anchor/issues/128)).
+- Anchor records the task window of each plan write and each review. `check_plan` reports every current review's observed `independence` (`host_assigned`, `separate_task`, `self` or `unknown`); only the first two count toward rigor.
+- A missing independent review is now a `review_shortfall` that the owner sees and accepts with plan approval, instead of a problem that blocked the request. The approval saves the shortfall and the owner's note.
+- Any client, including the CLI and standalone MCP servers, can relay the owner's chat reply for plan approval, delivery approval and revocation. Previously only an embedding host with an owner role could, so Codex and other MCP clients could approve only through Slack. The decision keeps its lower-assurance chat label.
+- A read-only task that tries to save a record is told to accept an `artifact_only` task such as `planning`.
+
 ## [0.4.34] - 2026-12-31
 
 - A `replan` no longer drops committed source work from the candidate. A source workflow keeps its first admitted local Git baseline (`source_baseline`) across replans, so later candidates, scope checks, reviews and baseline comparisons still cover every change since that admission. Previously a fresh producer measured only from its own start, and a candidate whose work was already committed showed no changed files and could never record a review.
