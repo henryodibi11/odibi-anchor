@@ -429,12 +429,12 @@ def test_owner_plain_approval_accepts_a_review_shortfall_and_only_separate_tasks
 def _completed_item_with_approved_plan(root, owner):
     from odibi_anchor._dispatcher._problem import problem_action
 
-    problem_action(root, "create", title="Exports are slow", output_format="dict")
-    problem_action(root, "create", title="Imports are slow", output_format="dict")
+    problems = [problem_action(root, "create", title=title, output_format="dict")["problem_id"]
+                for title in ("Exports are slow", "Imports are slow")]
     spec_action(root, "create", name="PLAN", content="# Plan\n", specs_dir=Path(root) / "specs", output_format="dict")
     item_id = call(
         root, "create", title="Fix exports", outcome="Exports finish in time", scope="export path",
-        acceptance_criteria=["Exports finish"], problem_record="PRB-2026-0002",
+        acceptance_criteria=["Exports finish"], problem_record=problems[1],
         # Recorded before review so closing leaves the reviewed fingerprint current.
         implementation_disposition="implemented",
     )["work_item_id"]
@@ -442,18 +442,18 @@ def _completed_item_with_approved_plan(root, owner):
     call(root, "request_plan_approval", work_items=[item_id], rigor="direct",
          provider="chat_in_session", in_session_approval=APPROVED["approval_response"])
     closed = call(root, "close", item_id, outcome="completed")
-    return item_id, reviewed["review_id"], closed
+    return item_id, reviewed["review_id"], closed, problems
 
 
 def test_amend_corrects_links_on_a_completed_item_and_reports_invalidated_bindings(tmp_path, owner):
-    item_id, review_id, closed = _completed_item_with_approved_plan(tmp_path, owner)
+    item_id, review_id, closed, (exports, imports) = _completed_item_with_approved_plan(tmp_path, owner)
     path = Path(closed["artifact_path"])
     approval_id = closed["plan_approval"]["approval_id"]
     assert approval_id
     revision = call(tmp_path, "show", item_id)["record"]["revision"]
 
     amended = call(
-        tmp_path, "amend", item_id, problem_record="prb-2026-0001", specification="plan",
+        tmp_path, "amend", item_id, problem_record=exports.lower(), specification="plan",
         pr_url="https://github.com/org/repo/pull/7", reason={"why": "audit found the wrong Problem link"},
     )
 
@@ -461,7 +461,7 @@ def test_amend_corrects_links_on_a_completed_item_and_reports_invalidated_bindin
     shown = call(tmp_path, "show", item_id)
     record = shown["record"]
     assert (record["problem_record"], record["specification"], record["pr_url"]) == (
-        "PRB-2026-0001", "PLAN", "https://github.com/org/repo/pull/7",
+        exports, "PLAN", "https://github.com/org/repo/pull/7",
     )
     assert (record["title"], record["outcome"], record["scope"], record["acceptance_criteria"]) == (
         "Fix exports", "Exports finish in time", "export path", ["Exports finish"],
@@ -473,7 +473,7 @@ def test_amend_corrects_links_on_a_completed_item_and_reports_invalidated_bindin
     assert entry["change"].startswith("Metadata amended after completed")
     amendment = entry["amendment"]
     assert amendment["reason"] == {"why": "audit found the wrong Problem link"}
-    assert amendment["fields"]["problem_record"] == {"before": "PRB-2026-0002", "after": "PRB-2026-0001"}
+    assert amendment["fields"]["problem_record"] == {"before": imports, "after": exports}
     assert amendment["fingerprint_before"] == closed["fingerprint"]
     assert amendment["fingerprint_after"] == shown["fingerprint"]
     assert amendment["invalidated"] == {
@@ -484,7 +484,7 @@ def test_amend_corrects_links_on_a_completed_item_and_reports_invalidated_bindin
 
     before = path.read_bytes()
     replay = call(
-        tmp_path, "amend", item_id, problem_record="PRB-2026-0001", specification="PLAN",
+        tmp_path, "amend", item_id, problem_record=exports, specification="PLAN",
         pr_url="https://github.com/org/repo/pull/7", reason={"why": "audit found the wrong Problem link"},
     )
     assert replay["amended"] is False and replay["write_performed"] is False
@@ -513,7 +513,7 @@ def test_amend_corrects_links_on_a_completed_item_and_reports_invalidated_bindin
     ],
 )
 def test_amend_refuses_delivery_content_and_invalid_links_without_writing(tmp_path, owner, changes, match):
-    item_id, _, closed = _completed_item_with_approved_plan(tmp_path, owner)
+    item_id, _, closed, _ = _completed_item_with_approved_plan(tmp_path, owner)
     path = Path(closed["artifact_path"])
     before = path.read_bytes()
     with pytest.raises(ValueError, match=match):
